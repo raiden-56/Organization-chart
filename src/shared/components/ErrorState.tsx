@@ -29,7 +29,7 @@ export function ErrorState({
       <Typography variant="h6" color="error.main">
         {title}
       </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', maxWidth: 400 }}>
+      <Typography variant="body2" color="textSecondary" sx={{ textAlign: 'center', maxWidth: 400 }}>
         {message}
       </Typography>
       {onRetry && (

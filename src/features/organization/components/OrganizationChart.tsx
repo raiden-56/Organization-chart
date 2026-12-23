@@ -1,308 +1,227 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ReactFlow,
-  Background,
-  BackgroundVariant,
-  useNodesState,
-  useEdgesState,
-  useReactFlow,
-  ReactFlowProvider,
-} from "@xyflow/react";
-import type { Node, Edge } from "@xyflow/react";
-import { MarkerType } from "@xyflow/react";
-import { Box } from "@mui/material";
-import type { Employee, EmployeeNodeData } from "../types/employee";
-import { EmployeeNode } from "./EmployeeNode";
-import { ZoomToolbar } from "./ZoomToolbar";
-import { Breadcrumb } from "./Breadcrumb";
-import { EmployeeDetailsDrawer } from "./EmployeeDetailsDrawer";
-import { SearchBar } from "./SearchBar";
-import { useOrganization } from "../hooks/useOrganization";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Background, BackgroundVariant, MiniMap, Panel, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow } from "@xyflow/react";
+import type { Edge, Node } from "@xyflow/react";
+import { Alert, Box, Breadcrumbs, Button, Divider, FormControlLabel, IconButton, Link, ListItemText, Menu, MenuItem, Paper, Switch, Tooltip, Typography } from "@mui/material";
+import { Add, CenterFocusStrong, FileDownloadOutlined, MyLocation, OpenWith, Remove, UnfoldMore } from "@mui/icons-material";
+import { useOrg } from "../hooks/useOrganization";
+import { useAppSelector } from "../hooks/useRedux";
+import { focusOn, notify, revealPerson, selectPerson, selectTeam, setByTeam, setExpanded, toggleExpand } from "../store/organizationSlice";
+import { CARD_H, CARD_W, expandTo, layoutOrg, toSvg } from "../model/layout";
+import type { LayoutNode } from "../model/layout";
+import { chainTo, colorOf } from "../model/view";
+import { isBelow } from "../model/ops";
+import { download, svgToPng } from "../model/files";
+import { ChartCard, OrgEdge } from "./ChartNodes";
+import type { CardData } from "./ChartNodes";
+import { useDialogs } from "./dialogContext";
 
-const nodeTypes = {
-  employee: EmployeeNode,
-};
+const nodeTypes = { card: ChartCard };
+const edgeTypes = { org: OrgEdge };
+/** Pinching replaces the zoom buttons on a phone, and dragging cards needs more room than it has. */
+const noPhone = { display: { xs: "none", sm: "inline-flex" } };
 
-const NODE_W = 280;
-const NODE_H = 130;
-const H_GAP = 80;
-const V_GAP = 60;
-
-function buildFlowData(
-  tree: Employee,
-  expandedNodes: string[],
-  searchResults: string[],
-  onToggleExpand: (id: string) => void,
-  onSelectEmployee: (emp: Employee) => void,
-): { nodes: Node[]; edges: Edge[] } {
-  const nodes: Node[] = [];
-  const edges: Edge[] = [];
-
-  function measureSubtree(node: Employee): number {
-    if (!node.children || !expandedNodes.includes(node.id)) {
-      return NODE_W;
-    }
-    let totalWidth = 0;
-    for (const child of node.children) {
-      totalWidth += measureSubtree(child);
-    }
-    totalWidth += (node.children.length - 1) * H_GAP;
-    return Math.max(NODE_W, totalWidth);
-  }
-
-  function layout(
-    node: Employee,
-    x: number,
-    y: number,
-    depth: number,
-    parentId: string | null,
-  ) {
-    const subtreeWidth = measureSubtree(node);
-    const nodeX = x + subtreeWidth / 2 - NODE_W / 2;
-    const nodeY = y;
-
-    nodes.push({
-      id: node.id,
-      type: "employee",
-      position: { x: nodeX, y: nodeY },
-      data: {
-        employee: node,
-        isExpanded: expandedNodes.includes(node.id),
-        isHighlighted: searchResults.includes(node.id),
-        depth,
-        directReportsCount: node.children?.length ?? 0,
-        onExpandToggle: onToggleExpand,
-        onSelect: onSelectEmployee,
-      } as unknown as Record<string, unknown>,
-    });
-
-    if (parentId) {
-      edges.push({
-        id: `${parentId}-${node.id}`,
-        source: parentId,
-        target: node.id,
-        type: "smoothstep",
-        animated: false,
-        markerEnd: { type: MarkerType.ArrowClosed, width: 12, height: 12 },
-        style: {
-          stroke: "#b0bec5",
-          strokeWidth: 2,
-        },
-      });
-    }
-
-    if (node.children && expandedNodes.includes(node.id)) {
-      let childX = x;
-      const childY = y + NODE_H + V_GAP;
-
-      for (const child of node.children) {
-        const childWidth = measureSubtree(child);
-        layout(child, childX, childY, depth + 1, node.id);
-        childX += childWidth + H_GAP;
-      }
-    }
-  }
-
-  layout(tree, 0, 0, 0, null);
-  return { nodes, edges };
+function handles(n: LayoutNode) {
+  const at = (type: "source" | "target", position: string, x: number, y: number, id: string | null = null) => ({ type, position, x, y, width: 1, height: 1, id });
+  return [at("target", "top", n.w / 2 - 0.5, 0), at("target", "left", 0, n.h / 2 - 0.5, "left"), at("source", "bottom", n.w / 2 - 0.5, n.h - 1)] as Node["handles"];
 }
 
-function OrgChartInner({
-  tree,
-  expandedNodes,
-  searchResults,
-  selectedNodeId,
-  onToggleExpand,
-  onSelectEmployee,
-}: {
-  tree: Employee;
-  expandedNodes: string[];
-  searchResults: string[];
-  selectedNodeId: string | null;
-  onToggleExpand: (id: string) => void;
-  onSelectEmployee: (emp: Employee) => void;
-}) {
-  const { fitView, getNode, getZoom, setCenter, zoomIn, zoomOut } =
-    useReactFlow();
-  const [flowNodes, setFlowNodes, onNodesChange] = useNodesState([] as Node[]);
-  const [flowEdges, setFlowEdges, onEdgesChange] = useEdgesState([] as Edge[]);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(
-    null,
-  );
-  const prevSelectedNodeId = useRef<string | null>(null);
-  const previousExpandedNodes = useRef<string[]>(expandedNodes);
-  const pendingCenterNodeId = useRef<string | null>(null);
-  const previousFlowNodes = useRef<Node[]>([]);
+function Chart({ dialogOpen }: { dialogOpen: boolean }) {
+  const { data, index, me, role, dispatch } = useOrg();
+  const ask = useDialogs();
+  const { expanded, focusId, byTeam, selectedId, selectedTeamId, reveal } = useAppSelector((s) => s.organization);
+  const flow = useReactFlow();
+  const frame = useRef<HTMLDivElement>(null);
+  const [arranging, setArranging] = useState(false);
+  const [menu, setMenu] = useState<{ kind: "levels" | "image"; at: HTMLElement } | null>(null);
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
 
-  useEffect(() => {
-    const { nodes, edges } = buildFlowData(
-      tree,
-      expandedNodes,
-      searchResults,
-      onToggleExpand,
-      onSelectEmployee,
-    );
-    previousFlowNodes.current = flowNodes;
-    setFlowNodes(nodes);
-    setFlowEdges(edges);
-  }, [
-    tree,
-    expandedNodes,
-    searchResults,
-    onToggleExpand,
-    onSelectEmployee,
-    setFlowNodes,
-    setFlowEdges,
-  ]);
+  const layout = useMemo(() => layoutOrg(data, { rootId: focusId, expanded, byTeam }), [data, focusId, expanded, byTeam]);
+  const placed = useMemo(() => new Map(layout.map((n) => [n.id, n])), [layout]);
 
-  useEffect(() => {
-    pendingCenterNodeId.current =
-      expandedNodes.find(
-        (nodeId) => !previousExpandedNodes.current.includes(nodeId),
-      ) ?? null;
-    previousExpandedNodes.current = expandedNodes;
-  }, [expandedNodes]);
+  /** What to do with the view once the next layout is on screen. */
+  const pending = useRef<{ type: "center" | "keep"; id: string; from?: LayoutNode } | null>(null);
 
-  useEffect(() => {
-    const expandedNodeId = pendingCenterNodeId.current;
-    if (!expandedNodeId || flowNodes === previousFlowNodes.current) return;
+  const onToggle = useCallback((id: string) => {
+    const from = placed.get(id);
+    pending.current = { type: from?.expanded ? "keep" : "center", id, from };
+    dispatch(toggleExpand(id));
+  }, [dispatch, placed]);
 
-    // Wait until React Flow has measured the newly rendered node, then keep
-    // the expanded manager centered without changing the user's zoom level.
-    const frame = requestAnimationFrame(() => {
-      const node = getNode(expandedNodeId);
-      if (!node) return;
+  const onOpen = useCallback((n: LayoutNode) => {
+    dispatch(n.team ? selectTeam(n.team.id) : selectPerson(n.id));
+  }, [dispatch]);
 
-      const width = node.measured?.width ?? NODE_W;
-      const height = node.measured?.height ?? NODE_H;
-      setCenter(node.position.x + width / 2, node.position.y + height / 2, {
-        zoom: getZoom(),
-        duration: 450,
-      });
-      pendingCenterNodeId.current = null;
-    });
+  const base = useMemo<Node[]>(() => layout.map((n) => ({
+    id: n.id, type: "card", position: { x: n.x, y: n.y }, width: n.w, height: n.h, measured: { width: n.w, height: n.h }, handles: handles(n), focusable: false, style: { pointerEvents: "all" },
+    draggable: arranging && Boolean(n.person), selectable: false,
+    data: {
+      node: n, org: data, onToggle, onOpen,
+      selected: n.team ? n.team.id === selectedTeamId : n.id === selectedId,
+      isMe: n.id === me?.id, reports: index.reports.get(n.id)?.length ?? 0, total: index.headcount.get(n.id) ?? 0, teams: index.teamsOf.get(n.id)?.length ?? 0,
+    } satisfies CardData,
+  })), [layout, data, index, onToggle, onOpen, selectedId, selectedTeamId, me?.id, arranging]);
 
-    return () => cancelAnimationFrame(frame);
-  }, [flowNodes, getNode, getZoom, setCenter]);
+  // Also runs when a dialog closes, which puts a card that was dropped but not moved back in its place.
+  useEffect(() => { if (!dialogOpen) setNodes(base); }, [base, dialogOpen, setNodes]);
 
-  useEffect(() => {
-    if (selectedNodeId && selectedNodeId !== prevSelectedNodeId.current) {
-      setTimeout(() => {
-        fitView({
-          nodes: [{ id: selectedNodeId }],
-          duration: 400,
-          padding: 0.5,
-        });
-      }, 100);
-      prevSelectedNodeId.current = selectedNodeId;
+  const edges = useMemo<Edge[]>(() => {
+    const lines: Edge[] = layout.flatMap((n) => (n.parentId ? [{
+      id: `${n.parentId}>${n.id}`, source: n.parentId, target: n.id, type: "org", targetHandle: n.stacked ? "left" : null, data: { stacked: n.stacked }, focusable: false,
+    }] : []));
+    const person = selectedId ? data.people[selectedId] : undefined;
+    for (const d of person?.dottedIds ?? []) {
+      if (placed.has(d) && placed.has(person!.id)) lines.push({ id: `dotted ${d}>${person!.id}`, source: d, target: person!.id, type: "org", data: { dotted: true }, zIndex: 1, focusable: false });
     }
-  }, [selectedNodeId, fitView]);
+    return lines;
+  }, [layout, placed, selectedId, data]);
 
-  const handleNodeClick = useCallback(
-    (_: React.MouseEvent, node: Node) => {
-      const nodeData = node.data as unknown as EmployeeNodeData;
-      setSelectedEmployee(nodeData.employee);
-      setDrawerOpen(true);
-      onSelectEmployee(nodeData.employee);
-    },
-    [onSelectEmployee],
-  );
+  useEffect(() => {
+    const action = pending.current;
+    if (!action) return;
+    const to = placed.get(action.id);
+    pending.current = null;
+    if (!to) return;
+    if (action.type === "keep" && action.from) {
+      const v = flow.getViewport();
+      void flow.setViewport({ ...v, x: v.x + (action.from.x - to.x) * v.zoom, y: v.y + (action.from.y - to.y) * v.zoom });
+    } else {
+      void flow.setCenter(to.x + to.w / 2, to.y + to.h / 2 + 130, { zoom: flow.getZoom(), duration: 350 });
+    }
+  }, [placed, flow]);
 
-  const handleCloseDrawer = useCallback(() => {
-    setDrawerOpen(false);
-    setSelectedEmployee(null);
-  }, []);
+  // Scroll to a person asked for by search, a breadcrumb or the details panel.
+  const revealed = useRef(0);
+  useEffect(() => {
+    if (!reveal || reveal.n === revealed.current) return;
+    const to = placed.get(reveal.id);
+    if (!to) return;
+    revealed.current = reveal.n;
+    const timer = setTimeout(() => {
+      void flow.setCenter(to.x + CARD_W / 2, to.y + CARD_H / 2 + 60, { zoom: Math.max(0.8, Math.min(1.1, flow.getZoom())), duration: 450 });
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [reveal, placed, flow]);
+
+  const fit = useCallback(() => {
+    const box = frame.current?.getBoundingClientRect();
+    if (!box || !layout.length) return;
+    let left = Infinity, right = -Infinity, height = 0;
+    for (const n of layout) {
+      left = Math.min(left, n.x);
+      right = Math.max(right, n.x + n.w);
+      height = Math.max(height, n.y + n.h);
+    }
+    // Worked out here because React Flow only measures cards it has already drawn.
+    const whole = Math.min(1, (box.width - 60) / (right - left), (box.height - 190) / height);
+    // A very wide chart fitted whole is unreadable, so start at the top person instead.
+    const zoom = whole >= 0.4 ? whole : 0.6;
+    const middle = whole >= 0.4 ? (left + right) / 2 : layout[0].x + layout[0].w / 2;
+    const top = whole >= 0.4 ? Math.max(70, (box.height - 70 - height * zoom) / 2) : 80;
+    void flow.setViewport({ x: box.width / 2 - middle * zoom, y: top, zoom }, { duration: 350 });
+  }, [flow, layout]);
+  const fitRef = useRef(fit);
+  useEffect(() => { fitRef.current = fit; }, [fit]);
+  useEffect(() => {
+    if (pending.current) return;
+    const timer = setTimeout(() => { if (!revealing.current) fitRef.current(); revealing.current = false; }, 80);
+    return () => clearTimeout(timer);
+  }, [focusId]);
+  const revealing = useRef(Boolean(reveal) && reveal!.n > 0);
+
+  const showLevels = (depth: number) => {
+    setMenu(null);
+    dispatch(setExpanded(expandTo(data, focusId, depth)));
+    setTimeout(() => fitRef.current(), 60);
+  };
+
+  const saveImage = async (type: "png" | "svg") => {
+    setMenu(null);
+    const title = focusId ? `${data.company}: ${data.people[focusId].name}'s group` : data.company;
+    const { svg, width, height } = toSvg(layout, title, (d) => colorOf(data, d));
+    try {
+      download(type === "svg" ? new Blob([svg], { type: "image/svg+xml" }) : await svgToPng(svg, width, height), `org-chart.${type}`);
+    } catch {
+      dispatch(notify({ text: "This chart is too large for a PNG. Try SVG, or show fewer levels.", tone: "error" }));
+    }
+  };
+
+  const onDrop = (_: unknown, dragged: Node) => {
+    const target = flow.getIntersectingNodes(dragged)
+      .map((n) => ({ n: (n.data as CardData).node, d: Math.hypot(n.position.x - dragged.position.x, n.position.y - dragged.position.y) }))
+      .sort((a, b) => a.d - b.d)[0]?.n;
+    const back = () => setNodes(base);
+    if (!target) return back();
+    const managerId = target.team ? target.team.managerId : target.id;
+    if (!managerId || managerId === dragged.id || isBelow(data.people, managerId, dragged.id)) {
+      dispatch(notify({ text: "Someone can't be moved below themselves.", tone: "error" }));
+      return back();
+    }
+    ask({ type: "move", ids: [dragged.id], managerId, teamId: target.team?.id });
+  };
+
+  const trail = focusId ? chainTo(data, focusId) : [];
+  const total = Object.keys(data.people).length;
 
   return (
-    <Box sx={{ width: "100%", height: "100%", position: "relative" }}>
-      <Box
-        sx={{
-          position: "absolute",
-          top: 16,
-          left: 16,
-          right: 16,
-          zIndex: 10,
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "flex-start",
-          gap: 2,
-          flexWrap: "wrap",
-        }}
-      >
-        <Breadcrumb employeeId={selectedNodeId} />
-        <SearchBar />
-      </Box>
-
+    <Box ref={frame} sx={{ width: "100%", height: "100%" }}>
       <ReactFlow
-        nodes={flowNodes}
-        edges={flowEdges}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onNodeClick={handleNodeClick}
-        nodeTypes={nodeTypes}
-        fitView
-        fitViewOptions={{ padding: 0.3 }}
-        minZoom={0.1}
-        maxZoom={2}
-        defaultEdgeOptions={{
-          type: "smoothstep",
-          style: { stroke: "#b0bec5", strokeWidth: 2 },
-        }}
-        proOptions={{ hideAttribution: true }}
-        aria-label="Organization chart"
+        nodes={nodes} edges={edges} onNodesChange={onNodesChange} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
+        onNodeDragStop={onDrop} nodesConnectable={false} onlyRenderVisibleElements minZoom={0.05} maxZoom={1.75}
+        panOnScroll={false} zoomOnDoubleClick={false} proOptions={{ hideAttribution: true }} aria-label="Organization chart"
       >
-        <Background
-          variant={BackgroundVariant.Dots}
-          gap={20}
-          size={1}
-          color="#e0e0e0"
-        />
+        <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#d5dbe2" />
+        {layout.length > 40 && <MiniMap pannable zoomable position="top-right" nodeColor={(n) => { const d = (n.data as CardData).node; return d.team ? "#9db4cf" : colorOf(data, d.person!.department); }} style={{ width: 200, height: 90, border: "1px solid #c9d1da", borderRadius: 8 }} />}
+
+        <Panel position="top-left" style={{ right: 0, pointerEvents: "none" }}>
+          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, "& > *": { pointerEvents: "auto" } }}>
+            {focusId && (
+              <Paper variant="outlined" sx={{ px: 1.5, py: 0.75 }}>
+                <Breadcrumbs maxItems={4} aria-label="Shown part of the organization">
+                  <Link component="button" variant="body2" onClick={() => dispatch(focusOn(null))}>Everyone</Link>
+                  {trail.slice(0, -1).map((p) => <Link key={p.id} component="button" variant="body2" onClick={() => dispatch(focusOn(p.id))}>{p.name}</Link>)}
+                  <Typography variant="body2" sx={{ fontWeight: 700 }}>{data.people[focusId].name}'s group</Typography>
+                </Breadcrumbs>
+              </Paper>
+            )}
+            {arranging && <Alert severity="info" variant="outlined" sx={{ bgcolor: "background.paper", py: 0 }} onClose={() => setArranging(false)}>Drag someone onto their new manager or team. You confirm before anything changes.</Alert>}
+          </Box>
+        </Panel>
+
+        <Panel position="bottom-center" style={{ width: "max-content", maxWidth: "calc(100% - 24px)" }}>
+          <Paper variant="outlined" role="toolbar" aria-label="Chart controls" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", justifyContent: "center", gap: 0.5, px: 1, py: 0.5 }}>
+            <Tooltip title="Zoom out"><IconButton size="small" sx={noPhone} onClick={() => flow.zoomOut({ duration: 200 })} aria-label="Zoom out"><Remove /></IconButton></Tooltip>
+            <Tooltip title="Zoom in"><IconButton size="small" sx={noPhone} onClick={() => flow.zoomIn({ duration: 200 })} aria-label="Zoom in"><Add /></IconButton></Tooltip>
+            <Tooltip title="Fit to screen"><IconButton size="small" onClick={fit} aria-label="Fit to screen"><CenterFocusStrong /></IconButton></Tooltip>
+            <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
+            <Button size="small" startIcon={<UnfoldMore />} onClick={(e) => setMenu({ kind: "levels", at: e.currentTarget })}>Levels</Button>
+            {me && <Button size="small" startIcon={<MyLocation />} onClick={() => { dispatch(revealPerson(me.id)); dispatch(selectPerson(me.id)); }}>Find me</Button>}
+            <Button size="small" startIcon={<FileDownloadOutlined />} onClick={(e) => setMenu({ kind: "image", at: e.currentTarget })}>Save image</Button>
+            {role === "admin" && <Button size="small" variant={arranging ? "contained" : "text"} sx={noPhone} startIcon={<OpenWith />} aria-pressed={arranging} onClick={() => setArranging(!arranging)}>Rearrange</Button>}
+            <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
+            <Tooltip title="Give each team its own card when a manager runs two or more">
+              <FormControlLabel sx={{ mx: 0.5 }} control={<Switch size="small" checked={byTeam} onChange={(e) => dispatch(setByTeam(e.target.checked))} />} label={<Typography variant="body2">Group by team</Typography>} />
+            </Tooltip>
+          </Paper>
+        </Panel>
       </ReactFlow>
 
-      <ZoomToolbar
-        onZoomIn={() => {
-          zoomIn({ duration: 300 });
-        }}
-        onZoomOut={() => {
-          zoomOut({ duration: 300 });
-        }}
-        onFitView={() => {
-          fitView({ duration: 400, padding: 0.3 });
-        }}
-      />
-
-      <EmployeeDetailsDrawer
-        open={drawerOpen}
-        employee={selectedEmployee}
-        onClose={handleCloseDrawer}
-      />
+      <Menu anchorEl={menu?.at} open={menu?.kind === "levels"} onClose={() => setMenu(null)}>
+        <MenuItem onClick={() => showLevels(0)}>Top only</MenuItem>
+        <MenuItem onClick={() => showLevels(1)}>1 level down</MenuItem>
+        <MenuItem onClick={() => showLevels(2)}>2 levels down</MenuItem>
+        <MenuItem onClick={() => showLevels(3)}>3 levels down</MenuItem>
+        <MenuItem onClick={() => showLevels(1000)}>
+          <ListItemText primary="All levels" secondary={total > 2000 ? "Large chart. Tip: open a person, then choose Show only their group in the ⋮ menu." : undefined} />
+        </MenuItem>
+      </Menu>
+      <Menu anchorEl={menu?.at} open={menu?.kind === "image"} onClose={() => setMenu(null)}>
+        <MenuItem onClick={() => void saveImage("png")}><ListItemText primary="PNG" secondary="For slides and documents" /></MenuItem>
+        <MenuItem onClick={() => void saveImage("svg")}><ListItemText primary="SVG" secondary="Stays sharp when printed large" /></MenuItem>
+      </Menu>
     </Box>
   );
 }
 
-export function OrganizationChart() {
-  const {
-    tree,
-    expandedNodes,
-    searchResults,
-    selectedNodeId,
-    toggleExpand,
-    selectEmployee,
-  } = useOrganization();
-
-  if (!tree) return null;
-
-  return (
-    <ReactFlowProvider>
-      <OrgChartInner
-        tree={tree}
-        expandedNodes={expandedNodes}
-        searchResults={searchResults}
-        selectedNodeId={selectedNodeId}
-        onToggleExpand={toggleExpand}
-        onSelectEmployee={selectEmployee}
-      />
-    </ReactFlowProvider>
-  );
+export function OrganizationChart({ dialogOpen }: { dialogOpen: boolean }) {
+  return <ReactFlowProvider><Chart dialogOpen={dialogOpen} /></ReactFlowProvider>;
 }

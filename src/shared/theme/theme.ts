@@ -34,27 +34,26 @@ let theme = createTheme({
     },
   },
   shape: {
-    borderRadius: 12,
+    borderRadius: 8,
   },
   components: {
-    MuiCard: {
-      styleOverrides: {
-        root: {
-          boxShadow: '0 2px 8px rgba(0,0,0,0.08)',
-          transition: 'box-shadow 0.2s ease-in-out, transform 0.2s ease-in-out',
-          '&:hover': {
-            boxShadow: '0 4px 16px rgba(0,0,0,0.12)',
-          },
-        },
-      },
-    },
     MuiButton: {
+      defaultProps: { disableElevation: true },
       styleOverrides: {
         root: {
           textTransform: 'none' as const,
           fontWeight: 600,
         },
       },
+    },
+    MuiOutlinedInput: {
+      styleOverrides: { root: { backgroundColor: '#ffffff' } },
+    },
+    MuiTab: {
+      styleOverrides: { root: { textTransform: 'none' as const, fontWeight: 600 } },
+    },
+    MuiLink: {
+      defaultProps: { underline: 'hover' as const },
     },
   },
 });

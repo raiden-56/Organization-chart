@@ -29,10 +29,10 @@ export function EmptyState({
       aria-label={title}
     >
       <PeopleOutlined sx={{ fontSize: 80, color: 'text.secondary', opacity: 0.5 }} />
-      <Typography variant="h6" color="text.secondary">
+      <Typography variant="h6" color="textSecondary">
         {title}
       </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', maxWidth: 400 }}>
+      <Typography variant="body2" color="textSecondary" sx={{ textAlign: 'center', maxWidth: 400 }}>
         {description}
       </Typography>
       {actionLabel && onAction && (

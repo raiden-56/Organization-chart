@@ -1,196 +1,80 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
-import {
-  Box,
-  TextField,
-  InputAdornment,
-  IconButton,
-  List,
-  ListItemButton,
-  ListItemText,
-  ListItemIcon,
-  Paper,
-  Typography,
-  Chip,
-  ClickAwayListener,
-} from '@mui/material';
-import { Search, Person, Clear } from '@mui/icons-material';
-import { useOrganization } from '../hooks/useOrganization';
-import type { Employee } from '../types/employee';
-import { getDepartmentColor } from '../utils/tree';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { Autocomplete, Box, InputAdornment, TextField, Typography } from "@mui/material";
+import { GroupsOutlined, Search } from "@mui/icons-material";
+import { useOrg } from "../hooks/useOrganization";
+import { revealPerson, selectPerson, selectTeam } from "../store/organizationSlice";
+import { searchPeople } from "../model/view";
+import type { Person, Team } from "../types/org";
+import { PersonAvatar } from "./bits";
+import { plural } from "../utils/text";
+
+type Hit = { kind: "person"; person: Person } | { kind: "team"; team: Team };
 
 export function SearchBar() {
-  const { flatEmployees, searchResults, search, clearSearch, selectEmployee, focusNode } =
-    useOrganization();
-  const [isOpen, setIsOpen] = useState(false);
-  const [localQuery, setLocalQuery] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const { data, index, dispatch } = useOrg();
+  const navigate = useNavigate();
+  const [query, setQuery] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const deferred = useDeferredValue(query);
 
-  const handleInputChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const value = e.target.value;
-      setLocalQuery(value);
+  const hits = useMemo<Hit[]>(() => {
+    const q = deferred.trim().toLowerCase();
+    if (!q) return [];
+    const teams = Object.values(data.teams).filter((t) => t.name.toLowerCase().includes(q)).slice(0, 5);
+    return [...teams.map((team) => ({ kind: "team" as const, team })), ...searchPeople(data, q, 30).map((person) => ({ kind: "person" as const, person }))];
+  }, [data, deferred]);
 
-      if (debounceRef.current) {
-        clearTimeout(debounceRef.current);
-      }
-
-      debounceRef.current = setTimeout(() => {
-        search(value);
-      }, 200);
-    },
-    [search]
-  );
-
-  const handleClear = useCallback(() => {
-    setLocalQuery('');
-    clearSearch();
-    setIsOpen(false);
-    inputRef.current?.focus();
-  }, [clearSearch]);
-
-  const handleSelectEmployee = useCallback(
-    (employee: Employee) => {
-      selectEmployee(employee);
-      focusNode(employee.id);
-      setIsOpen(false);
-      setLocalQuery('');
-      clearSearch();
-    },
-    [selectEmployee, focusNode, clearSearch]
-  );
-
-  const matchedEmployees = flatEmployees.filter((emp: Employee) =>
-    searchResults.includes(emp.id)
-  );
-
+  // "/" jumps to search from anywhere, unless the person is typing somewhere else.
   useEffect(() => {
-    return () => {
-      if (debounceRef.current) {
-        clearTimeout(debounceRef.current);
-      }
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || t.closest("input, textarea, [contenteditable], [role=dialog]")) return;
+      e.preventDefault();
+      input.current?.focus();
     };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const pick = (hit: Hit | null) => {
+    if (!hit) return;
+    if (hit.kind === "team") dispatch(selectTeam(hit.team.id));
+    else {
+      dispatch(selectPerson(hit.person.id));
+      dispatch(revealPerson(hit.person.id));
+      navigate("/organization");
+    }
+    setQuery("");
+    input.current?.blur();
+  };
+
   return (
-    <ClickAwayListener onClickAway={() => setIsOpen(false)}>
-      <Box sx={{ position: 'relative', width: '100%', maxWidth: 400 }}>
-        <TextField
-          fullWidth
-          size="small"
-          placeholder="Search employees..."
-          value={localQuery}
-          onChange={handleInputChange}
-          onFocus={() => { if (localQuery) setIsOpen(true); }}
-          inputRef={inputRef}
-          slotProps={{
-            input: {
-              startAdornment: (
-                <InputAdornment position="start">
-                  <Search color="action" />
-                </InputAdornment>
-              ),
-              endAdornment: localQuery ? (
-                <InputAdornment position="end">
-                  <IconButton size="small" onClick={handleClear} aria-label="Clear search">
-                    <Clear fontSize="small" />
-                  </IconButton>
-                </InputAdornment>
-              ) : undefined,
-            },
-          }}
-          sx={{
-            '& .MuiOutlinedInput-root': {
-              borderRadius: 3,
-              backgroundColor: 'background.paper',
-            },
-          }}
-          aria-label="Search employees"
-          aria-expanded={isOpen}
-          aria-controls="search-results-list"
-        />
-
-        {isOpen && matchedEmployees.length > 0 && (
-          <Paper
-            id="search-results-list"
-            role="listbox"
-            sx={{
-              position: 'absolute',
-              top: '100%',
-              left: 0,
-              right: 0,
-              mt: 1,
-              zIndex: 1300,
-              maxHeight: 320,
-              overflow: 'auto',
-              boxShadow: '0 4px 20px rgba(0,0,0,0.15)',
-              animation: 'fadeIn 0.15s ease-in-out',
-              '@keyframes fadeIn': {
-                from: { opacity: 0, transform: 'translateY(-4px)' },
-                to: { opacity: 1, transform: 'translateY(0)' },
-              },
-            }}
-          >
-            <List dense disablePadding>
-              {matchedEmployees.map((employee: Employee) => (
-                <ListItemButton
-                  key={employee.id}
-                  onClick={() => handleSelectEmployee(employee)}
-                  role="option"
-                >
-                  <ListItemIcon sx={{ minWidth: 36 }}>
-                    <Person fontSize="small" />
-                  </ListItemIcon>
-                  <ListItemText
-                    primary={employee.name}
-                    secondary={
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 0.5 }}>
-                        <Typography variant="caption" color="text.secondary">
-                          {employee.designation}
-                        </Typography>
-                        <Chip
-                          label={employee.department}
-                          size="small"
-                          sx={{
-                            height: 18,
-                            fontSize: '0.65rem',
-                            backgroundColor: getDepartmentColor(employee.department),
-                            color: 'white',
-                          }}
-                        />
-                      </Box>
-                    }
-                  />
-                </ListItemButton>
-              ))}
-            </List>
-          </Paper>
-        )}
-
-        {isOpen && localQuery && matchedEmployees.length === 0 && (
-          <Paper
-            sx={{
-              position: 'absolute',
-              top: '100%',
-              left: 0,
-              right: 0,
-              mt: 1,
-              zIndex: 1300,
-              p: 2,
-              textAlign: 'center',
-              animation: 'fadeIn 0.15s ease-in-out',
-              '@keyframes fadeIn': {
-                from: { opacity: 0, transform: 'translateY(-4px)' },
-                to: { opacity: 1, transform: 'translateY(0)' },
-              },
-            }}
-          >
-            <Typography variant="body2" color="text.secondary">
-              No employees found matching &quot;{localQuery}&quot;
+    <Autocomplete<Hit>
+      options={hits} value={null} inputValue={query} filterOptions={(x) => x} onChange={(_, hit) => pick(hit)}
+      onInputChange={(_, value, reason) => { if (reason !== "selectOption" && reason !== "blur") setQuery(value); }}
+      open={query.trim().length > 0 && deferred === query} popupIcon={null} autoHighlight blurOnSelect
+      noOptionsText={`Nobody and no team matches "${query.trim()}"`}
+      getOptionLabel={(h) => (h.kind === "team" ? h.team.name : h.person.name)} getOptionKey={(h) => (h.kind === "team" ? `t${h.team.id}` : `p${h.person.id}`)}
+      isOptionEqualToValue={() => false} sx={{ width: "100%", maxWidth: 360 }}
+      renderOption={({ key, ...props }, h) => (
+        <Box component="li" key={key} {...props} sx={{ gap: 1.25 }}>
+          {h.kind === "team" ? <GroupsOutlined color="action" /> : <PersonAvatar data={data} person={h.person} size={30} />}
+          <Box sx={{ minWidth: 0 }}>
+            <Typography variant="body2" noWrap>{h.kind === "team" ? `${h.team.name} team` : h.person.name}</Typography>
+            <Typography variant="caption" color="textSecondary" noWrap sx={{ display: "block" }}>
+              {h.kind === "team" ? plural(index.members.get(h.team.id)?.length ?? 0, "member") : [h.person.title, h.person.department].filter(Boolean).join(", ")}
             </Typography>
-          </Paper>
-        )}
-      </Box>
-    </ClickAwayListener>
+          </Box>
+        </Box>
+      )}
+      renderInput={(params) => {
+        const slot = params.slotProps;
+        return (
+          <TextField {...params} size="small" placeholder="Search people and teams" inputRef={input}
+            slotProps={{ ...slot, htmlInput: { ...slot.htmlInput, "aria-label": "Search people and teams" }, input: { ...slot.input, startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> } }} />
+        );
+      }}
+    />
   );
 }
