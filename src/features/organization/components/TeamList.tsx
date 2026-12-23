@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
-import { Box, Button, ButtonBase, FormControlLabel, IconButton, Link, Paper, Switch, TextField, Tooltip, Typography } from "@mui/material";
+import { Box, Button, ButtonBase, FormControlLabel, IconButton, Link, Switch, Tooltip, Typography } from "@mui/material";
 import { Add, EditOutlined } from "@mui/icons-material";
 import { useOrg } from "../hooks/useOrganization";
+import { useUrlState } from "../hooks/useUrlState";
 import { revealPerson, selectPerson, selectTeam } from "../store/organizationSlice";
 import type { Team } from "../types/org";
 import { useDialogs } from "./dialogContext";
-import { PersonAvatar, Tag } from "./bits";
+import { PersonAvatar, ScrollPaper, SearchField, Tag } from "./bits";
 import { plural } from "../utils/text";
 
 const PAGE = 40;
@@ -14,8 +15,8 @@ const PAGE = 40;
 export function TeamList({ editable }: { editable?: boolean }) {
   const { data, index, dispatch } = useOrg();
   const ask = useDialogs();
-  const [query, setQuery] = useState("");
-  const [severalOnly, setSeveralOnly] = useState(false);
+  const [view, setView] = useUrlState({ q: "", several: "" });
+  const query = view.q, severalOnly = view.several === "yes";
   const [limit, setLimit] = useState(PAGE);
 
   const groups = useMemo(() => {
@@ -33,17 +34,18 @@ export function TeamList({ editable }: { editable?: boolean }) {
   }, [data, query, severalOnly]);
 
   return (
-    <Box>
-      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2, mb: 2.5, alignItems: "center" }}>
-        <TextField size="small" label="Filter" placeholder="Team or manager" value={query} onChange={(e) => setQuery(e.target.value)} sx={{ width: 260 }} />
-        <FormControlLabel control={<Switch checked={severalOnly} onChange={(e) => setSeveralOnly(e.target.checked)} />} label="Only managers with several teams" />
+    <>
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: { xs: 1, sm: 2 }, alignItems: "center" }}>
+        <SearchField label="Search teams or managers" value={query} onChange={(q) => setView({ q })} />
+        <FormControlLabel control={<Switch checked={severalOnly} onChange={(e) => setView({ several: e.target.checked ? "yes" : "" })} />} label="Only managers with several teams" />
         <Box sx={{ flex: 1 }} />
         {editable && <Button variant="contained" startIcon={<Add />} onClick={() => ask({ type: "team" })}>Create team</Button>}
       </Box>
-      <Box sx={{ display: "grid", gap: 1.5 }}>
-        {groups.slice(0, limit).map(({ manager, teams }) => (
-          <Paper key={manager?.id ?? "none"} variant="outlined" sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "280px 1fr" } }}>
-            <Box sx={{ p: 2, display: "flex", gap: 1.5, alignItems: "flex-start", borderRight: { md: 1 }, borderColor: { md: "divider" } }}>
+      <ScrollPaper label="Teams by manager" rows={groups.reduce((n, g) => n + g.teams.length, 0) * 2} start={`${query} ${severalOnly}`}>
+        {groups.slice(0, limit).map(({ manager, teams }, at) => (
+          <Box key={manager?.id ?? "none"} sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "280px 1fr" }, borderTop: at ? 1 : 0, borderColor: "divider" }}>
+            {/* Stays in sight while the teams beside it scroll past. */}
+            <Box sx={{ p: 2, display: "flex", gap: 1.5, alignItems: "flex-start", alignSelf: "start", position: { md: "sticky" }, top: 0 }}>
               {manager ? (
                 <>
                   <PersonAvatar data={data} person={manager} size={40} />
@@ -55,7 +57,7 @@ export function TeamList({ editable }: { editable?: boolean }) {
                 </>
               ) : <Box><Typography sx={{ fontWeight: 700 }}>No manager yet</Typography><Typography variant="body2" color="textSecondary">Edit a team to choose who runs it.</Typography></Box>}
             </Box>
-            <Box>
+            <Box sx={{ borderLeft: { md: 1 }, borderTop: { xs: 1, md: 0 }, borderColor: { xs: "divider", md: "divider" } }}>
               {teams.map((t, i) => {
                 const members = index.members.get(t.id) ?? [];
                 const elsewhere = members.filter((m) => m.managerId !== t.managerId && m.id !== t.managerId).length;
@@ -76,11 +78,11 @@ export function TeamList({ editable }: { editable?: boolean }) {
                 );
               })}
             </Box>
-          </Paper>
+          </Box>
         ))}
-        {groups.length === 0 && <Paper variant="outlined" sx={{ p: 6, textAlign: "center" }}><Typography color="textSecondary">{Object.keys(data.teams).length ? "No team matches." : "There are no teams yet."}</Typography></Paper>}
-        {groups.length > limit && <Button onClick={() => setLimit(limit + PAGE)}>Show more</Button>}
-      </Box>
-    </Box>
+        {groups.length === 0 && <Typography color="textSecondary" sx={{ p: 6, textAlign: "center" }}>{Object.keys(data.teams).length ? "No team matches." : "There are no teams yet."}</Typography>}
+        {groups.length > limit && <Box sx={{ p: 1, textAlign: "center", borderTop: 1, borderColor: "divider" }}><Button onClick={() => setLimit(limit + PAGE)}>Show more</Button></Box>}
+      </ScrollPaper>
+    </>
   );
 }

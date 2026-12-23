@@ -56,6 +56,13 @@ body {
     display: block !important;
   }
 
+  .unroll {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
   header, aside, nav, .MuiSnackbar-root, .MuiTablePagination-root {
     display: none !important;
   }

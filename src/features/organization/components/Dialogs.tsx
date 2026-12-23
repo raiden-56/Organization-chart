@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import {
-  Alert, Autocomplete, Avatar, Box, Button, Collapse, FormControlLabel,
+  Alert, Autocomplete, Avatar, Box, Button, Checkbox, Collapse, FormControlLabel,
   MenuItem, Radio, RadioGroup, TextField, Typography,
 } from "@mui/material";
 import type { Person, PersonStatus, Result } from "../types/org";
@@ -170,6 +170,7 @@ function MoveDialog({ request, onClose }: { request: Extract<DialogRequest, { ty
   const [managerId, setManagerId] = useState(request.managerId ?? null);
   const [teamId, setTeamId] = useState(request.teamId ?? pick(request.managerId ?? null));
   const [note, setNote] = useState("");
+  const [top, setTop] = useState(false);
   const below = people.reduce((n, p) => n + (index.headcount.get(p.id) ?? 0), 0);
   const who = people.length === 1 ? people[0].name : plural(people.length, "person", "people");
   const lost = managerId === null ? [] : [...new Set(people.filter((p) => p.managerId && p.managerId !== managerId)
@@ -177,14 +178,14 @@ function MoveDialog({ request, onClose }: { request: Extract<DialogRequest, { ty
 
   return (
     <Shell title={asRequest ? `Ask to move ${who}` : `Move ${who}`} submit={asRequest ? "Send request" : "Move"} onClose={onClose}
-      disabled={managerId === null && (asRequest || people.every((p) => p.managerId === null))}
+      disabled={managerId === null && !top}
       onSubmit={() => dispatch(asRequest
         ? run({ type: "ask", request: { kind: "move", personId: people[0].id, personName: people[0].name, managerId, teamId, note } })
         : run({ type: "movePeople", ids: people.map((p) => p.id), managerId, teamId }, { reveal: true }))}>
       <PersonPicker data={data} label="New manager" value={managerId} autoFocus={!request.managerId}
-        onChange={(id) => { setManagerId(id); setTeamId(pick(id)); }}
-        hide={(p) => people.some((m) => p.id === m.id || isBelow(data.people, p.id, m.id))}
-        helperText={managerId ? undefined : asRequest ? undefined : "Leave empty to put them at the top of the chart."} />
+        onChange={(id) => { setManagerId(id); setTeamId(pick(id)); setTop(false); }}
+        hide={(p) => people.some((m) => p.id === m.id || isBelow(data.people, p.id, m.id))} />
+      {!asRequest && people.some((p) => p.managerId) && <FormControlLabel control={<Checkbox checked={top} onChange={(e) => { setTop(e.target.checked); setManagerId(null); setTeamId(null); }} />} label="No manager. Put them at the top of the chart." />}
       <TeamSelect managerId={managerId} value={teamId} onChange={setTeamId} />
       {below > 0 && <Alert severity="info">{plural(below, "person", "people")} below {people.length === 1 ? people[0].name : "them"} will move too.</Alert>}
       {lost.length > 0 && <Alert severity="info">They will leave {lost.join(", ")}, which {lost.length === 1 ? "belongs" : "belong"} to the previous manager.</Alert>}

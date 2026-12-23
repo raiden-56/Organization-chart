@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addPerson, applyPatch, diff, movePeople, removePerson, removeTeam, saveTeam, setAdmins, switchTeam, updatePerson } from "./ops";
 import { blankOrg, largeOrg, sampleOrg } from "./seed";
-import { chainTo, checkHealth, groupReports, indexOrg, roleOf, searchPeople } from "./view";
+import { chainTo, checkHealth, closestPeople, groupReports, indexOrg, roleOf, searchPeople } from "./view";
 import { countLevels, expandTo, layoutOrg, openLevels, teamKey, toSvg } from "./layout";
 import { cellText, decodeBytes, findHeader, guessMapping, parseText, PEOPLE_HEADER, planImport, TEAMS_HEADER, toCsv, toRows } from "./sheet";
 import type { Grid, ImportMode } from "./sheet";
@@ -126,6 +126,14 @@ describe("search", () => {
     expect(searchPeople(d, "alvarez jose")[0].name).toBe("José Álvarez");
     expect(searchPeople(d, "payments").map((p) => p.id)).toContain("23");
     expect(searchPeople(d, "   ")).toEqual([]);
+  });
+  it("finds the manager of a team by its name, not only the members", () => {
+    expect(searchPeople(org, "web app").map((p) => p.name)).toContain("David Kim");
+  });
+  it("suggests the closest names, and nothing when there are none", () => {
+    expect(closestPeople(org, "kowalsky").map((p) => p.name)).toEqual(["Daniel Kowalski", "Nina Kowalski"]);
+    expect(closestPeople(org, "dvaid kim")[0].name).toBe("David Kim");
+    expect(closestPeople(org, "xqzwv")).toEqual([]);
   });
 });
 

@@ -106,6 +106,100 @@ test("the bar under the chart opens levels, groups teams and says what is on", a
   await expect(bar.getByRole("button", { name: "Rearrange" })).toHaveAttribute("aria-pressed", "false");
 });
 
+for (const [size, viewport] of [["desktop", { width: 1440, height: 860 }], ["phone", { width: 390, height: 780 }]] as const) {
+  test(`filters and page controls stay put while a table scrolls, ${size}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    for (const [at, list, stays] of [["people", "People", ["Next page"]], ["admin/people", "People", ["Next page", "Add person"]], ["admin/teams", "Teams by manager", ["Create team"]]] as const) {
+      await page.goto(`${BROWSER}/${at}`);
+      const region = page.getByRole("region", { name: list, exact: true });
+      await expect(region).toBeVisible();
+      const fixed = [page.getByRole("heading", { level: 1 }), page.getByRole("searchbox"), ...stays.map((name) => page.getByRole("button", { name }))];
+      const before = await Promise.all(fixed.map((f) => f.boundingBox()));
+      await region.hover();
+      await page.mouse.wheel(0, 600);
+      await expect.poll(() => region.evaluate((e) => e.scrollTop)).toBeGreaterThan(100);
+      // Carrying on past the end must not start moving the page instead.
+      await page.mouse.wheel(0, 20_000);
+      await expect.poll(() => region.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop)).toBeLessThan(2);
+      await page.mouse.wheel(0, 2_000);
+      expect(await Promise.all(fixed.map((f) => f.boundingBox()))).toEqual(before);
+      for (const f of fixed) await expect(f).toBeInViewport({ ratio: 1 });
+    }
+  });
+}
+
+test("finding people: teams they run, near misses, and filters that survive going away", async ({ page }) => {
+  await page.goto(`${BROWSER}/people`);
+  const list = page.getByRole("region", { name: "People", exact: true });
+  const box = page.getByRole("searchbox");
+  await box.fill("web app");
+  await expect(list.getByRole("row", { name: /David Kim.*Runs Web App/ })).toBeVisible();
+  await box.fill("kowalsky");
+  await expect(list).toContainText("Did you mean Daniel Kowalski or Nina Kowalski?");
+  await list.getByRole("button", { name: "Clear search and filters" }).click();
+
+  await box.fill("bengaluru");
+  await page.getByRole("combobox", { name: "Department" }).fill("Engineering");
+  await page.getByRole("option", { name: "Engineering" }).click();
+  await page.getByRole("combobox", { name: "Show" }).click();
+  await page.getByRole("option", { name: "Managers of several teams" }).click();
+  await expect(list.getByRole("row")).toHaveCount(4);
+  await expect(page).toHaveURL(/q=bengaluru&department=Engineering&show=multi/);
+  await page.getByRole("link", { name: "Teams", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Teams");
+  await page.goBack();
+  await expect(box).toHaveValue("bengaluru");
+  await expect(list.getByRole("row")).toHaveCount(4);
+  await menu(page, "People").click();
+  await expect(box).toHaveValue("");
+  await expect(list.getByRole("row")).toHaveCount(26);
+});
+
+test("the list and the details work together from the keyboard", async ({ page }) => {
+  await page.goto(`${BROWSER}/people`);
+  const row = (name: string) => page.getByRole("region", { name: "People", exact: true }).getByRole("button", { name, exact: true }).first();
+  await row("Ahmed Hassan").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(row("Aisha Rahman")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(panel(page).getByRole("heading", { name: "Aisha Rahman" })).toBeFocused();
+  await expect(page.locator("tr[aria-current=true]")).toContainText("Aisha Rahman");
+  await accessible(page);
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+  await expect(row("Aisha Rahman")).toBeFocused();
+});
+
+test("changing many people at once can't happen by accident", async ({ page }) => {
+  await page.goto(`${BROWSER}/admin/people`);
+  await page.getByLabel("Select everyone on this page").check();
+  const bar = page.getByRole("region", { name: "Selected people" });
+  await expect(bar).toContainText("25 selected");
+  await bar.getByRole("button", { name: /^Select all \d+/ }).click();
+  await page.getByRole("searchbox").fill("priya patel");
+  await expect(bar).toContainText("not in this view");
+  await accessible(page);
+
+  await bar.getByRole("button", { name: "Change manager" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Move" })).toBeDisabled();
+  await dialog.getByLabel(/No manager/).check();
+  await expect(dialog.getByRole("button", { name: "Move" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await bar.getByRole("button", { name: "Clear selection" }).click();
+
+  await page.getByLabel("Select Priya Patel").check();
+  await bar.getByRole("button", { name: "Change department" }).click();
+  await dialog.getByLabel("Department").fill("Desing");
+  await expect(dialog.getByRole("button", { name: "Change department" })).toBeDisabled();
+  await expect(page.getByRole("option", { name: 'Create new department "Desing"' })).toBeVisible();
+  await dialog.getByLabel("Department").fill("Desi");
+  await page.getByRole("option", { name: "Design", exact: true }).click();
+  await dialog.getByRole("button", { name: "Change department" }).click();
+  await expect(notice(page)).toBeVisible();
+  await expect(page.getByRole("row", { name: /Priya Patel/ })).toContainText("Design");
+});
+
 test("two tabs stay together", async ({ page, context }) => {
   await page.goto(BROWSER);
   await search(page, "Priya Patel");

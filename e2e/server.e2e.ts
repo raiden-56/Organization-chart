@@ -45,7 +45,7 @@ test("the first person sets it up", async () => {
 
 test("a manager gets a link, chooses a password and signs in", async () => {
   await admin.goto(`${SERVER}/admin/access`);
-  await admin.getByLabel("Filter").fill("Priya Patel");
+  await admin.getByRole("searchbox").fill("Priya Patel");
   await admin.getByRole("button", { name: "Create link", exact: true }).click();
   const link = await admin.getByRole("dialog").getByLabel("Link", { exact: true }).inputValue();
   await accessible(admin);
@@ -191,7 +191,7 @@ test("a file from another system is imported for everyone", async () => {
 
 test("removing access signs someone out at once", async () => {
   await admin.goto(`${SERVER}/admin/access`);
-  await admin.getByLabel("Filter").fill("Priya Patel");
+  await admin.getByRole("searchbox").fill("Priya Patel");
   await admin.getByRole("button", { name: "Remove access" }).click();
   await admin.getByRole("dialog").getByRole("button", { name: "Remove access" }).click();
   await expect(manager.getByRole("heading", { name: "Sign in" })).toBeVisible();

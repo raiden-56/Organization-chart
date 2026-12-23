@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Box, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TablePagination, TableRow, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Checkbox, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TextField, Typography } from "@mui/material";
 import { useOrg } from "../hooks/useOrganization";
 import { accounts } from "../api/serverBackend";
 import type { AccessOverview, InviteLink } from "../api/serverBackend";
 import { download } from "../model/files";
 import { toCsv } from "../model/sheet";
 import { searchPeople } from "../model/view";
-import { PersonAvatar, Tag } from "./bits";
+import { PersonAvatar, ScrollPaper, SearchField, Tag } from "./bits";
 import { plural } from "../utils/text";
 import { when } from "../utils/time";
 
@@ -23,6 +23,7 @@ export function AccessTab() {
   const [page, setPage] = useState(0);
   const [links, setLinks] = useState<InviteLink[] | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [activity, setActivity] = useState(false);
   const load = useCallback(() => Promise.all([accounts.overview(), accounts.session()]).then(([o, s]) => setInfo({ ...o, sso: s.sso }), (e: Error) => setError(e.message)), []);
   useEffect(() => { void load(); }, [load]);
 
@@ -49,25 +50,26 @@ export function AccessTab() {
   const toggle = (ids: string[], on: boolean) => setPicked((old) => { const next = new Set(old); ids.forEach((id) => (on ? next.add(id) : next.delete(id))); return next; });
 
   return (
-    <Box sx={{ display: "grid", gap: 2.5 }}>
-      <Typography color="textSecondary" sx={{ maxWidth: 760 }}>
+    <>
+      <Typography color="textSecondary" sx={{ maxWidth: 760, display: { xs: "none", sm: "block" } }}>
         {info.sso
           ? `Anyone in the chart can sign in with ${info.sso}, matched by email address. Links are only needed for people who can't.`
           : "People sign in with their email address. Create a link for them, send it yourself, and they choose their own password. A new link also helps someone who forgot theirs."}
       </Typography>
       {error && <Alert severity="error" onClose={() => setError(null)}>{error}</Alert>}
       <Box sx={{ display: "flex", gap: 1.5, flexWrap: "wrap", alignItems: "center" }}>
-        <TextField size="small" label="Filter" placeholder="Name, title, team…" value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); }} sx={{ width: 240 }} />
+        <SearchField label="Search name, title, team or place" value={query} onChange={(v) => { setQuery(v); setPage(0); }} />
         <TextField size="small" select label="Show" value={kind} onChange={(e) => { setKind(e.target.value); setPage(0); }} sx={{ width: 200 }}>
           <MenuItem value="">Everyone</MenuItem><MenuItem value="none">Not invited yet</MenuItem><MenuItem value="invited">Has a link, not used yet</MenuItem><MenuItem value="active">Has access</MenuItem><MenuItem value="noemail">No email address</MenuItem>
         </TextField>
         <Box sx={{ flex: 1 }} />
+        <Button onClick={() => setActivity(true)}>Recent sign-ins</Button>
         {rows.length > shown.length && <Button onClick={() => toggle(rows.filter((r) => r.p.email).map((r) => r.p.id), true)}>Select all {rows.length.toLocaleString("en")}</Button>}
         <Button variant="contained" disabled={!chosen.length} onClick={() => void invite(chosen)}>{chosen.length ? `Create ${plural(chosen.length, "link")}` : "Create links"}</Button>
       </Box>
-      <Paper variant="outlined">
-        <TableContainer>
-          <Table size="small" sx={{ "& th": { fontWeight: 700 } }}>
+      <ScrollPaper label="Who can sign in" rows={shown.length} start={`${at} ${query} ${kind}`}
+        footer={<TablePagination component="div" count={rows.length} page={at} rowsPerPage={25} rowsPerPageOptions={[25]} onPageChange={(_, n) => setPage(n)} />}>
+          <Table size="small">
             <TableHead><TableRow>
               <TableCell padding="checkbox"><Checkbox slotProps={{ input: { "aria-label": "Select everyone on this page" } }} checked={shown.length > 0 && shown.every((r) => picked.has(r.p.id) || !r.p.email)} onChange={(e) => toggle(shown.filter((r) => r.p.email).map((r) => r.p.id), e.target.checked)} /></TableCell>
               <TableCell>Name</TableCell><TableCell>Access</TableCell><TableCell sx={{ display: { xs: "none", md: "table-cell" } }}>Last signed in</TableCell><TableCell />
@@ -91,17 +93,18 @@ export function AccessTab() {
               {shown.length === 0 && <TableRow><TableCell colSpan={5} sx={{ py: "40px !important", textAlign: "center" }}><Typography color="textSecondary">Nobody matches these filters.</Typography></TableCell></TableRow>}
             </TableBody>
           </Table>
-        </TableContainer>
-        <TablePagination component="div" count={rows.length} page={at} rowsPerPage={25} rowsPerPageOptions={[25]} onPageChange={(_, n) => setPage(n)} />
-      </Paper>
-      <Box component="section">
-        <Typography variant="h6" component="h2" sx={{ mb: 1 }}>Recent sign-in activity</Typography>
-        <Paper variant="outlined" sx={{ maxHeight: 320, overflow: "auto" }} tabIndex={0} role="region" aria-label="Recent sign-in activity">
-          <Table size="small"><TableBody>
+      </ScrollPaper>
+      {activity && (
+        <Dialog open onClose={() => setActivity(false)} fullWidth maxWidth="md">
+          <DialogTitle sx={{ fontWeight: 700 }}>Recent sign-ins</DialogTitle>
+          <DialogContent dividers sx={{ p: 0 }} tabIndex={0} role="region" aria-label="Recent sign-ins">
+          <Table size="small" stickyHeader sx={{ "& th": { fontWeight: 700, bgcolor: "background.paper" } }}><TableHead><TableRow><TableCell>When</TableCell><TableCell>Who</TableCell><TableCell>What happened</TableCell><TableCell>Address</TableCell></TableRow></TableHead><TableBody>
             {info.activity.map((a, i) => <TableRow key={i}><TableCell sx={{ whiteSpace: "nowrap" }}>{when(a.at)}</TableCell><TableCell>{a.who}</TableCell><TableCell>{EVENTS[a.event] ?? a.event}{a.byName && a.byName !== a.who && `, by ${a.byName}`}</TableCell><TableCell>{a.ip}</TableCell></TableRow>)}
           </TableBody></Table>
-        </Paper>
-      </Box>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, py: 2 }}><Button variant="contained" onClick={() => setActivity(false)}>Close</Button></DialogActions>
+        </Dialog>
+      )}
       {links && <LinksDialog links={links} onClose={() => setLinks(null)} />}
       {removing && data.people[removing] && (
         <Dialog open onClose={() => setRemoving(null)}>
@@ -110,7 +113,7 @@ export function AccessTab() {
           <DialogActions sx={{ px: 3, pb: 2.5 }}><Button onClick={() => setRemoving(null)}>Cancel</Button><Button color="error" variant="contained" onClick={() => { const id = removing; setRemoving(null); accounts.remove(id).then(load, (e: Error) => setError(e.message)); }}>Remove access</Button></DialogActions>
         </Dialog>
       )}
-    </Box>
+    </>
   );
 }
 

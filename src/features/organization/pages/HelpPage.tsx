@@ -39,7 +39,7 @@ const topics = (server: boolean): [string, string[]][] => [
 export default function HelpPage() {
   const { server } = useOrg();
   return (
-    <Page textOnly title="Help" intro="What you can do here and how.">
+    <Page title="Help" intro="What you can do here and how.">
       <TableContainer component={Paper} variant="outlined" sx={{ mb: 4 }}>
         <Table size="small" sx={{ "& th": { fontWeight: 700 }, "& td, & th": { py: 1 } }}>
           <TableHead><TableRow><TableCell>What you can do</TableCell><TableCell align="center">Employee</TableCell><TableCell align="center">Manager</TableCell><TableCell align="center">Admin</TableCell></TableRow></TableHead>

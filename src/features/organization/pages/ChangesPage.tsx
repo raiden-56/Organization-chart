@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Paper, Radio, RadioGroup, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Radio, RadioGroup, TextField, Typography } from "@mui/material";
 import { useOrg } from "../hooks/useOrganization";
 import { deletePlan, publishPlan, refreshPlan, renamePlan } from "../store/organizationSlice";
 import { compareOrgs, mergePlan, publishable } from "../model/plan";
@@ -16,7 +16,7 @@ import type { OpenPlan } from "../api/backend";
 /** What a plan would change, or what has changed since a moment in the past. */
 export default function ChangesPage() {
   const { plan, past, live } = useOrg();
-  if (past) return <Page title="What changed since then" intro={`From ${when(past.at)} until today.`}><ChangeList before={past.data} after={live.data} shown={past.data} labels={["Then", "Today"]} /></Page>;
+  if (past) return <Page fill title="What changed since then" intro={`From ${when(past.at)} until today.`}><ChangeList before={past.data} after={live.data} shown={past.data} labels={["Then", "Today"]} /></Page>;
   return plan ? <PlanReview plan={plan} key={plan.summary.id} /> : <Navigate to="/organization" replace />;
 }
 
@@ -37,13 +37,12 @@ function PlanReview({ plan }: { plan: OpenPlan }) {
   const act = async (work: Promise<Result>) => { setBusy(true); const r = await work; setBusy(false); setError(r.ok ? null : r.error); };
 
   return (
-    <Page title={summary.name} intro={summary.note || `Started by ${summary.byName} on ${when(summary.at)}.`}
+    <Page fill title={summary.name} intro={summary.note || `Started by ${summary.byName} on ${when(summary.at)}.`}
       actions={<>
         <Button onClick={() => setDialog("rename")}>Rename</Button>
         <Button color="error" onClick={() => setDialog("delete")}>Delete plan</Button>
         <Button variant="contained" disabled={!total || Boolean(problem) || busy} onClick={() => setDialog("publish")}>Publish</Button>
       </>}>
-      <Box sx={{ display: "grid", gap: 3 }}>
         {error && <Alert severity="error">{error}</Alert>}
         {problem && <Alert severity="error">This plan can't be published yet. {problem}</Alert>}
         {since > 0 && (
@@ -51,12 +50,14 @@ function PlanReview({ plan }: { plan: OpenPlan }) {
             The live chart has had {plural(since, "change")} since this plan was started. Publishing keeps them. Bring them in now to see them in the plan.
           </Alert>
         )}
-        {merge.dropped.map((d) => <Alert key={d} severity="warning">{d}</Alert>)}
+        <ChangeList before={base} after={doc.data} shown={doc.data} labels={["Before", "Planned"]}>
+        {merge.dropped.map((d) => <Alert key={d} severity="warning" sx={{ borderRadius: 0 }}>{d}</Alert>)}
         {merge.conflicts.length > 0 && (
           <Box component="section">
-            <Typography component="h2" variant="h6">Changed in both places</Typography>
-            <Typography variant="body2" color="textSecondary" sx={{ mb: 1.5 }}>The plan and the live chart changed the same thing differently. Choose which one to keep.</Typography>
-            <Paper variant="outlined">
+            <Box sx={{ p: 2, borderBottom: 1, borderColor: "divider" }}>
+            <Typography component="h2" sx={{ fontWeight: 700 }}>Changed in both places</Typography>
+            <Typography variant="body2" color="textSecondary">The plan and the live chart changed the same thing differently. Choose which one to keep.</Typography>
+            </Box>
               {merge.conflicts.map((c, i) => (
                 <Box key={c.key} sx={{ p: 2, borderTop: i ? 1 : 0, borderColor: "divider" }}>
                   <Typography id={`conflict-${i}`} variant="body2" sx={{ fontWeight: 700 }}>{c.name}: {c.field.toLowerCase()}</Typography>
@@ -66,11 +67,9 @@ function PlanReview({ plan }: { plan: OpenPlan }) {
                   </RadioGroup>
                 </Box>
               ))}
-            </Paper>
           </Box>
         )}
-        <ChangeList before={base} after={doc.data} shown={doc.data} labels={["Before", "Planned"]} />
-      </Box>
+        </ChangeList>
 
       {dialog === "publish" && (
         <Shell title={`Publish ${summary.name}?`} submit="Publish" onClose={() => setDialog(null)} onSubmit={async () => {

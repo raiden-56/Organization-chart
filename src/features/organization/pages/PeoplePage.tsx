@@ -9,7 +9,7 @@ export default function PeoplePage() {
   const navigate = useNavigate();
   const only = (useLocation().state as { ids?: string[]; from?: string } | null)?.ids;
   return (
-    <Page title="People" intro={`${plural(Object.keys(data.people).length, "person", "people")}. Choose a name for contact details, teams and reporting line.`}>
+    <Page fill title="People" intro={`${plural(Object.keys(data.people).length, "person", "people")}. Choose a name for contact details, teams and reporting line.`}>
       <PeopleTable editable={view === "plan"} onlyIds={only} onlyFrom="Insights" onClearOnly={() => navigate("/people", { replace: true, state: null })} />
     </Page>
   );

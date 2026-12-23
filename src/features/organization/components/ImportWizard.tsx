@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, MenuItem, Paper, Radio, RadioGroup, Step, StepLabel, Stepper, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, MenuItem, Paper, Radio, RadioGroup, Step, StepLabel, Stepper, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Typography } from "@mui/material";
 import { UploadFileOutlined } from "@mui/icons-material";
 import { useOrg } from "../hooks/useOrganization";
 import { focusOn, notify, run as edit, setExpanded } from "../store/organizationSlice";
@@ -11,7 +11,7 @@ import { download, exportCsv, exportExcel, exportTemplate, readFile } from "../m
 import { expandTo } from "../model/layout";
 import { diff } from "../model/ops";
 import { PersonPicker } from "./PersonPicker";
-import { Tag } from "./bits";
+import { ScrollPaper, Tag } from "./bits";
 import { plural } from "../utils/text";
 
 const PREVIEW = 200;
@@ -53,11 +53,11 @@ export function ImportWizard() {
   const onDrop = (e: DragEvent) => { e.preventDefault(); setOver(false); upload(e.dataTransfer.files[0]); };
 
   return (
-    <Box>
-      <Stepper activeStep={step} sx={{ mb: 3, maxWidth: 640 }}>
+    <>
+      <Stepper activeStep={step} sx={{ mb: 0.5, width: "100%", maxWidth: 640 }}>
         {["Choose a file", "Match columns", "Review and save"].map((l) => <Step key={l}><StepLabel>{l}</StepLabel></Step>)}
       </Stepper>
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {error && <Alert severity="error">{error}</Alert>}
 
       {step === 0 && (
         <Box sx={{ display: "grid", gap: 3, gridTemplateColumns: { md: "3fr 2fr" }, alignItems: "start" }}>
@@ -105,7 +105,7 @@ export function ImportWizard() {
           navigate("/organization");
         }} />
       )}
-    </Box>
+    </>
   );
 }
 
@@ -122,7 +122,7 @@ function MatchStep({ file, setFile, mode, setMode, onBack, onNext }: {
     setFile({ ...file, mapping });
   };
   return (
-    <Box sx={{ display: "grid", gap: 3 }}>
+    <>
       <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap" }}>
         {file.tabs.length > 1 && (
           <TextField select size="small" label="Sheet with people" value={file.tab} onChange={(e) => setFile(load(file.name, file.tabs, Number(e.target.value)))} sx={{ minWidth: 200 }}>
@@ -134,15 +134,15 @@ function MatchStep({ file, setFile, mode, setMode, onBack, onNext }: {
           {rows.slice(0, 15).map((r, i) => <MenuItem key={i} value={i}>Row {i + 1}: {r.filter(Boolean).slice(0, 3).join(", ").slice(0, 50) || "empty"}</MenuItem>)}
         </TextField>
       </Box>
-      <TableContainer component={Paper} variant="outlined">
-        <Table size="small" sx={{ "& th": { fontWeight: 700 } }}>
+      <ScrollPaper label="Columns to match" rows={FIELDS.length}>
+        <Table size="small">
           <TableHead><TableRow><TableCell>In the chart</TableCell><TableCell>Column in your file</TableCell><TableCell>First values</TableCell></TableRow></TableHead>
           <TableBody>
             {FIELDS.map((f) => (
               <TableRow key={f.key}>
                 <TableCell><Typography variant="body2" sx={{ fontWeight: 600 }}>{f.label}{f.key === "name" && " (required)"}</Typography><Typography variant="caption" color="textSecondary">{f.hint}</Typography></TableCell>
                 <TableCell>
-                  <TextField select size="small" value={file.mapping[f.key] ?? ""} onChange={(e) => set(f.key, e.target.value)} sx={{ width: 240 }} slotProps={{ select: { displayEmpty: true }, htmlInput: { "aria-label": `Column for ${f.label}` } }}>
+                  <TextField select size="small" value={file.mapping[f.key] ?? ""} onChange={(e) => set(f.key, e.target.value)} sx={{ width: { xs: 160, sm: 240 } }} slotProps={{ select: { displayEmpty: true }, htmlInput: { "aria-label": `Column for ${f.label}` } }}>
                     <MenuItem value=""><Box component="span" sx={{ color: "text.secondary" }}>Not in my file</Box></MenuItem>
                     {header.map((h, i) => <MenuItem key={i} value={i}>{h || `Column ${i + 1}`}</MenuItem>)}
                   </TextField>
@@ -152,20 +152,22 @@ function MatchStep({ file, setFile, mode, setMode, onBack, onNext }: {
             ))}
           </TableBody>
         </Table>
-      </TableContainer>
+      </ScrollPaper>
       {file.tabs.some((t, i) => i !== file.tab && isTeamsTab(t)) && <Alert severity="info">The Teams sheet in this file will be used for team names and team managers.</Alert>}
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2, justifyContent: "space-between", alignItems: "flex-end" }}>
       <Box>
-        <Typography sx={{ fontWeight: 700 }}>What is in this file?</Typography>
-        <RadioGroup value={mode} onChange={(e) => setMode(e.target.value as ImportMode)}>
-          <FormControlLabel value="update" control={<Radio />} label="Additions and changes. People who aren't in the file stay as they are." />
-          <FormControlLabel value="replace" control={<Radio />} label="The whole organization. People who aren't in the file are removed." />
+        <Typography id="import-mode" sx={{ fontWeight: 700 }}>What is in this file?</Typography>
+        <RadioGroup aria-labelledby="import-mode" value={mode} onChange={(e) => setMode(e.target.value as ImportMode)}>
+          <FormControlLabel value="update" control={<Radio size="small" />} label="Additions and changes. People who aren't in the file stay as they are." />
+          <FormControlLabel value="replace" control={<Radio size="small" />} label="The whole organization. People who aren't in the file are removed." />
         </RadioGroup>
       </Box>
       <Box sx={{ display: "flex", gap: 1 }}>
         <Button onClick={onBack}>Back</Button>
         <Button variant="contained" onClick={onNext} disabled={file.mapping.name === undefined}>Review changes</Button>
       </Box>
-    </Box>
+      </Box>
+    </>
   );
 }
 
@@ -196,7 +198,7 @@ function ReviewStep({ file, mode, onBack, onApply }: { file: Loaded; mode: Impor
   const saveIssues = () => download(new Blob([`\ufeffRow,Type,Problem\r\n${plan.issues.map((i) => `${i.row ?? ""},${i.level},"${i.message.replace(/"/g, '""')}"`).join("\r\n")}`], { type: "text/csv" }), "import-problems.csv");
 
   return (
-    <Box sx={{ display: "grid", gap: 2.5 }}>
+    <>
       <Typography>
         {plural(plan.rows, "row")} read from {file.name}. {nothing && !errors.length ? "Everything already matches the chart, so there is nothing to save." : `${plural(plan.unchanged, "person stays", "people stay")} the same.`}
         {plan.newDepartments.length > 0 && ` New departments: ${plan.newDepartments.join(", ")}.`}
@@ -206,9 +208,8 @@ function ReviewStep({ file, mode, onBack, onApply }: { file: Loaded; mode: Impor
           {plural(errors.length, "problem")} to fix. Correct your file and choose it again{fatal ? "." : ", or continue without the affected values."}
         </Alert>
       )}
-      <Paper variant="outlined">
-        <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" sx={{ borderBottom: 1, borderColor: "divider" }}>{tabs.map(([v, l]) => <Tab key={v} value={v} label={l} />)}</Tabs>
-        <Box sx={{ maxHeight: 380, overflow: "auto" }}>
+      <ScrollPaper label="What would change" start={tab} rows={{ issues: plan.issues.length, added: plan.added.length, changed: plan.changed.length, removed: plan.removed.length, teams: teamChanges }[tab]!}
+        top={<Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" sx={{ flexShrink: 0, borderBottom: 1, borderColor: "divider" }}>{tabs.map(([v, l]) => <Tab key={v} value={v} label={l} />)}</Tabs>}>
           <Table size="small">
             <TableBody>
               {tab === "issues" && [...errors, ...warnings].slice(0, PREVIEW).map((i, n) => (
@@ -229,8 +230,7 @@ function ReviewStep({ file, mode, onBack, onApply }: { file: Loaded; mode: Impor
           </Table>
           {{ issues: plan.issues.length, added: plan.added.length, changed: plan.changed.length, removed: plan.removed.length, teams: plan.newTeams.length + plan.removedTeams.length }[tab]! === 0 && <Typography color="textSecondary" sx={{ p: 4, textAlign: "center" }}>{tab === "issues" ? "No problems found." : "None."}</Typography>}
           {({ issues: plan.issues.length, added: plan.added.length, changed: plan.changed.length, removed: plan.removed.length }[tab] ?? 0) > PREVIEW && <Typography variant="body2" color="textSecondary" sx={{ p: 2 }}>Showing the first {PREVIEW}.</Typography>}
-        </Box>
-      </Paper>
+      </ScrollPaper>
       {plan.needsAdmin && !fatal && (
         <Alert severity="warning" sx={{ "& .MuiAlert-message": { width: "100%", maxWidth: 420 } }}>
           <Typography variant="body2" sx={{ mb: 1.5 }}>None of the current admins are in this file. Choose who will manage the chart from now on.</Typography>
@@ -241,10 +241,10 @@ function ReviewStep({ file, mode, onBack, onApply }: { file: Loaded; mode: Impor
         {errors.length > 0 && !fatal && <FormControlLabel control={<Checkbox checked={skip} onChange={(e) => setSkip(e.target.checked)} />} label="Continue anyway. Rows with problems are left out. People whose manager is unknown keep their current manager, or go to the top if they are new." />}
         {manyRemoved && <FormControlLabel control={<Checkbox checked={sure} onChange={(e) => setSure(e.target.checked)} />} label={`Yes, remove ${plan.removed.length.toLocaleString("en")} of ${people.toLocaleString("en")} people`} />}
       </Box>
-      <Box sx={{ display: "flex", gap: 1 }}>
+      <Box sx={{ display: "flex", gap: 1, justifyContent: "flex-end" }}>
         <Button onClick={onBack}>Back</Button>
         <Button variant="contained" disabled={!ready || busy} onClick={() => { setBusy(true); void onApply(plan, plan.needsAdmin ? adminId : null).finally(() => setBusy(false)); }}>Save to chart</Button>
       </Box>
-    </Box>
+    </>
   );
 }

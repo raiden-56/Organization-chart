@@ -139,10 +139,42 @@ export function initials(name: string): string {
 
 const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
+/** How many letters have to be added, dropped, changed or swapped to get from one word to the other. */
+function typos(a: string, b: string): number {
+  let before: number[] = [], row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) {
+      next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + Number(a[i - 1] !== b[j - 1]));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) next[j] = Math.min(next[j], before[j - 2] + 1);
+    }
+    before = row;
+    row = next;
+  }
+  return row[b.length];
+}
+
+/** For when nothing matches: names that are a typing mistake or two away. */
+export function closestPeople(data: OrgData, query: string, limit = 3): Person[] {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  const hits: { p: Person; off: number }[] = [];
+  for (const p of Object.values(data.people)) {
+    const names = fold(p.name).split(/\s+/);
+    let off = 0;
+    for (const w of words) {
+      const best = Math.min(...names.map((n) => typos(w, n)));
+      off = best <= Math.max(1, Math.floor(w.length / 3)) ? off + best : Infinity;
+    }
+    if (off < Infinity) hits.push({ p, off });
+  }
+  return hits.sort((a, b) => a.off - b.off || a.p.name.localeCompare(b.p.name)).slice(0, limit).map((h) => h.p);
+}
+
 /** Accent-insensitive; every word has to match somewhere. Name matches come first. */
 export function searchPeople(data: OrgData, query: string, limit = Infinity): Person[] {
   const words = fold(query).split(/\s+/).filter(Boolean);
   if (!words.length) return [];
+  const { teamsOf } = indexOrg(data);
   const byName: Person[] = [];
   const byOther: Person[] = [];
   for (const p of Object.values(data.people)) {
@@ -151,7 +183,7 @@ export function searchPeople(data: OrgData, query: string, limit = Infinity): Pe
       byName.push(p);
       continue;
     }
-    const teams = p.teamIds.map((t) => data.teams[t]?.name ?? "").join(" ");
+    const teams = [...p.teamIds.map((t) => data.teams[t]?.name ?? ""), ...(teamsOf.get(p.id) ?? NONE).map((t) => t.name)].join(" ");
     const all = fold(`${p.name} ${p.title} ${p.department} ${p.location} ${p.email} ${p.id} ${teams}`);
     if (words.every((w) => all.includes(w))) byOther.push(p);
   }

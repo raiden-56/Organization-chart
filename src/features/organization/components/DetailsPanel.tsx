@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { Box, Button, Divider, Drawer, IconButton, Link, ListItemIcon, Menu, MenuItem, Tab, Tabs, Typography, useMediaQuery, useTheme } from "@mui/material";
@@ -119,7 +119,7 @@ function PersonDetails({ id, tab, setTab }: { id: string; tab: PersonTab; setTab
       <Box sx={{ display: "flex", gap: 1.5, alignItems: "center", pr: 5 }}>
         <PersonAvatar data={data} person={person} size={48} />
         <Box sx={{ minWidth: 0 }}>
-          <Typography component="h2" title={person.name} sx={{ fontSize: 18, fontWeight: 700, lineHeight: 1.25, ...clamp }}>{person.name}</Typography>
+          <Typography component="h2" tabIndex={-1} title={person.name} sx={{ fontSize: 18, fontWeight: 700, lineHeight: 1.25, ...clamp }}>{person.name}</Typography>
           <Typography variant="body2" color="textSecondary" noWrap title={person.title}>{person.title || "No job title"}</Typography>
           <Typography variant="body2" noWrap sx={{ color: departmentInk(colorOf(data, person.department)), fontWeight: 600 }}>{person.department || "No department"}</Typography>
         </Box>
@@ -219,7 +219,7 @@ function TeamDetails({ id }: { id: string }) {
   const header = (
     <>
       <Box sx={{ pr: 5 }}>
-        <Typography component="h2" title={team.name} sx={{ fontSize: 18, fontWeight: 700, lineHeight: 1.25, ...clamp }}>{team.name}</Typography>
+        <Typography component="h2" tabIndex={-1} title={team.name} sx={{ fontSize: 18, fontWeight: 700, lineHeight: 1.25, ...clamp }}>{team.name}</Typography>
         <Typography variant="body2" color="textSecondary" sx={clamp}>{team.description || "Team"}</Typography>
       </Box>
       {canEdit && <Actions inline={2} actions={[
@@ -259,10 +259,33 @@ export function DetailsPanel() {
   const wide = useMediaQuery(useTheme().breakpoints.up("md"));
   const close = () => { dispatch(selectPerson(null)); };
   const shown = (personId && data.people[personId]) || (teamId && data.teams[teamId]);
+  const key = shown ? `${personId ? "p" : "t"}${shown.id}` : null;
+  const box = useRef<HTMLDivElement>(null);
+  const cameFrom = useRef<HTMLElement | null>(null);
+  // From the keyboard, opening someone goes to their details and closing goes back to where it was opened.
+  useEffect(() => {
+    const at = document.activeElement as HTMLElement | null;
+    if (!key) {
+      if ((!at || at === document.body) && cameFrom.current?.isConnected) cameFrom.current.focus();
+      cameFrom.current = null;
+      return;
+    }
+    const inside = box.current?.contains(at);
+    if (!inside && at && at !== document.body) cameFrom.current = at;
+    if (!at || at === document.body || at.matches(":focus-visible")) box.current?.querySelector("h2")?.focus({ preventScroll: true });
+  }, [key]);
+  useEffect(() => {
+    if (!key) return;
+    const onKey = (e: KeyboardEvent) => {
+      const busy = (e.target as HTMLElement).closest?.("input, textarea, [role=dialog], [role=menu], [role=listbox]");
+      if (e.key === "Escape" && !e.defaultPrevented && !busy) dispatch(selectPerson(null));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [key, dispatch]);
   if (!shown) return null;
   const body = (
-    <Box sx={{ position: "relative", height: "100%", display: "flex", flexDirection: "column" }}
-      onKeyDown={(e) => { if (e.key === "Escape") close(); }}>
+    <Box ref={box} sx={{ position: "relative", height: "100%", display: "flex", flexDirection: "column" }}>
       <IconButton onClick={close} aria-label="Close details" sx={{ position: "absolute", top: 8, right: 8, zIndex: 2 }}><Close /></IconButton>
       {personId ? <PersonDetails id={personId} tab={tab} setTab={setTab} /> : <TeamDetails id={teamId!} />}
     </Box>

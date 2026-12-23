@@ -17,7 +17,7 @@ import { ImportWizard } from "../components/ImportWizard";
 import { PeopleTable } from "../components/PeopleTable";
 import { TeamList } from "../components/TeamList";
 import { PeoplePicker } from "../components/PersonPicker";
-import { Page, Tag } from "../components/bits";
+import { Page, ScrollPaper, Tag } from "../components/bits";
 import { plural } from "../utils/text";
 import { when } from "../utils/time";
 
@@ -43,10 +43,10 @@ export default function AdminPage() {
   };
   if (!(tab in tabs)) return <Navigate to="/admin/overview" replace />;
   return (
-    <Page title="Admin">
-      <Tabs value={tab} onChange={(_, t) => navigate(`/admin/${t}`)} variant="scrollable" allowScrollButtonsMobile sx={{ mb: 3, borderBottom: 1, borderColor: "divider" }}>
+    <Page start={tab} title="Admin" fill={!["requests", "settings"].includes(tab)} tabs={
+      <Tabs value={tab} onChange={(_, t) => navigate(`/admin/${t}`)} variant="scrollable" allowScrollButtonsMobile sx={{ mt: 1, borderBottom: 1, borderColor: "divider" }}>
         {Object.entries(tabs).map(([key, [label]]) => <Tab key={key} value={key} label={label} />)}
-      </Tabs>
+      </Tabs>}>
       {tabs[tab][1]()}
     </Page>
   );
@@ -65,7 +65,7 @@ function Overview() {
   const findings = checkHealth(data);
   const pending = doc.requests.filter((r) => r.status === "pending").length;
   return (
-    <Box sx={{ display: "grid", gap: 3 }}>
+    <>
       {pending > 0 && <Alert severity="info" action={<Button color="inherit" size="small" component={RouterLink} to="/admin/requests">Review</Button>}>{plural(pending, "request")} from managers waiting for you.</Alert>}
       <Paper variant="outlined" component="dl" sx={{ m: 0, display: "flex", flexWrap: "wrap" }}>
         {facts.map(([label, n]) => (
@@ -75,9 +75,8 @@ function Overview() {
           </Box>
         ))}
       </Paper>
-      <Box>
-        <Typography variant="h6" component="h2" sx={{ mb: 1 }}>Worth checking</Typography>
-        <Paper variant="outlined">
+      <Typography variant="h6" component="h2" sx={{ mb: -1 }}>Worth checking</Typography>
+      <ScrollPaper label="Worth checking" rows={findings.length * 2}>
           {findings.length === 0 && <Typography sx={{ p: 3 }}>Nothing to fix. Everyone has a place, a manager and an email address.</Typography>}
           {findings.map((f, i) => (
             <Box key={f.key} sx={{ p: 2, display: "flex", gap: 2, alignItems: "flex-start", borderTop: i ? 1 : 0, borderColor: "divider" }}>
@@ -94,9 +93,8 @@ function Overview() {
               <Button size="small" onClick={() => (f.personIds.length ? navigate("/admin/people", { state: { ids: f.personIds } }) : navigate("/admin/teams"))}>Show</Button>
             </Box>
           ))}
-        </Paper>
-      </Box>
-    </Box>
+      </ScrollPaper>
+    </>
   );
 }
 
@@ -155,12 +153,12 @@ function History() {
   const undoButton = (id: string) => <Button size="small" variant="outlined" disabled={busy} onClick={() => { setBusy(true); void dispatch(undo(id)).finally(() => setBusy(false)); }}>Undo</Button>;
   if (!doc.history.length) return <Paper variant="outlined" sx={{ p: 4 }}><Typography sx={{ fontWeight: 700 }}>No changes yet</Typography><Typography variant="body2" color="textSecondary">Every edit and import is listed here with who made it. You can undo a change as long as nothing it touched has changed again.</Typography></Paper>;
   return (
-    <Box sx={{ display: "grid", gap: 2.5, maxWidth: 900 }}>
+    <>
     <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between" }}>
       <LookBack />
       {server && <Button href="/api/history.csv" download>Download the full history</Button>}
     </Box>
-    <Paper variant="outlined">
+    <ScrollPaper label="Changes" rows={doc.history.length}>
       {doc.history.map((h, i) => (
         <Box key={h.id} sx={{ p: 2, borderTop: i ? 1 : 0, borderColor: "divider", color: h.undone ? "text.secondary" : undefined }}>
           <Box sx={{ display: "flex", gap: 2, alignItems: "center" }}>
@@ -177,8 +175,8 @@ function History() {
           </Collapse>
         </Box>
       ))}
-    </Paper>
-    </Box>
+    </ScrollPaper>
+    </>
   );
 }
 

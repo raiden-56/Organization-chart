@@ -56,6 +56,8 @@ const theme = responsiveFontSizes(createTheme({
     MuiPaper: { styleOverrides: { root: { backgroundImage: "none" } } },
     // Solid, so text underneath doesn't show through.
     MuiTooltip: { styleOverrides: { tooltip: { backgroundColor: "#37424e" } } },
+    // MUI's own line is darker than the surface in dark mode.
+    MuiTableCell: { styleOverrides: { root: ({ theme: t }) => ({ borderBottomColor: t.vars!.palette.divider }) } },
     MuiTab: { styleOverrides: { root: { textTransform: "none", fontWeight: 600 } } },
     MuiLink: { defaultProps: { underline: "hover" } },
   },
