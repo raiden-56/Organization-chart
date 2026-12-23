@@ -141,6 +141,36 @@ export function expandTo(data: OrgData, rootId: string | null, depth: number): R
   return out;
 }
 
+/** How many levels the chart has below its starting point, including the first. */
+export function countLevels(data: OrgData, rootId: string | null): number {
+  const { roots, reports } = indexOrg(data);
+  let level = rootId && data.people[rootId] ? [data.people[rootId]] : roots;
+  let n = 0;
+  for (; level.length; n++) level = level.flatMap((p) => reports.get(p.id) ?? []);
+  return n;
+}
+
+/** How far the chart is open: `deepest` is the lowest level in sight, `full` the lowest one with nobody left out. */
+export function openLevels(nodes: LayoutNode[]): { full: number; deepest: number } {
+  const at = new Map<string, number>();
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  // A team card sits between a manager and their people, and isn't a level of its own.
+  const levelOf = (n: LayoutNode): number => {
+    const known = at.get(n.id);
+    if (known !== undefined) return known;
+    const parent = n.parentId ? byId.get(n.parentId) : undefined;
+    const level = (parent ? levelOf(parent) : 0) + (n.person ? 1 : 0);
+    at.set(n.id, level);
+    return level;
+  };
+  let deepest = 0, full = Infinity;
+  for (const n of nodes) {
+    deepest = Math.max(deepest, levelOf(n));
+    if (n.canExpand && !n.expanded) full = Math.min(full, levelOf(n));
+  }
+  return { full: Math.min(full, deepest), deepest };
+}
+
 const escapeXml = (s: string) => s.replace(/\p{Cc}/gu, " ").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const clip = (s: string, n: number) => (Array.from(s).length > n ? `${Array.from(s).slice(0, n - 1).join("")}…` : s);
 

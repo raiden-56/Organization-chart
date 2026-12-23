@@ -2,26 +2,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Background, BackgroundVariant, MiniMap, Panel, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow } from "@xyflow/react";
 import type { Edge, Node } from "@xyflow/react";
 import type { KeyboardEvent } from "react";
-import { Alert, Box, Breadcrumbs, Button, Divider, FormControlLabel, IconButton, Link, ListItemText, Menu, MenuItem, Paper, Switch, Tooltip, Typography } from "@mui/material";
-import { Add, CenterFocusStrong, FileDownloadOutlined, MyLocation, OpenWith, Remove, UnfoldMore } from "@mui/icons-material";
+import { Box, Breadcrumbs, Button, Link, Paper, Typography } from "@mui/material";
 import { useOrg } from "../hooks/useOrganization";
 import { useAppSelector } from "../hooks/useRedux";
 import { focusOn, notify, revealPerson, selectPerson, selectTeam, setByTeam, setExpanded, toggleExpand } from "../store/organizationSlice";
-import { CARD_H, CARD_W, expandTo, layoutOrg, toSvg } from "../model/layout";
+import { CARD_H, CARD_W, countLevels, expandTo, layoutOrg, openLevels, toSvg } from "../model/layout";
 import type { LayoutNode } from "../model/layout";
 import { chainTo, colorOf } from "../model/view";
 import { isBelow } from "../model/ops";
 import { compareOrgs } from "../model/plan";
 import { download, printSvg, svgToPng } from "../model/files";
+import { ChartDock } from "./ChartDock";
+import type { ImageKind } from "./ChartDock";
 import { ChartCard, OrgEdge } from "./ChartNodes";
 import type { CardData } from "./ChartNodes";
 import { useDialogs } from "./dialogContext";
 
 const nodeTypes = { card: ChartCard };
 const edgeTypes = { org: OrgEdge };
-/** Pinching replaces the zoom buttons on a phone, and dragging cards needs more room than it has. */
-const noPhone = { display: { xs: "none", sm: "inline-flex" } };
-
 function handles(n: LayoutNode) {
   const at = (type: "source" | "target", position: string, x: number, y: number, id: string | null = null) => ({ type, position, x, y, width: 1, height: 1, id });
   return [at("target", "top", n.w / 2 - 0.5, 0), at("target", "left", 0, n.h / 2 - 0.5, "left"), at("source", "bottom", n.w / 2 - 0.5, n.h - 1)] as Node["handles"];
@@ -34,10 +32,10 @@ function Chart({ dialogOpen }: { dialogOpen: boolean }) {
   const flow = useReactFlow();
   const frame = useRef<HTMLDivElement>(null);
   const [arranging, setArranging] = useState(false);
-  const [menu, setMenu] = useState<{ kind: "levels" | "image"; at: HTMLElement } | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
 
   const layout = useMemo(() => layoutOrg(data, { rootId: focusId, expanded, byTeam }), [data, focusId, expanded, byTeam]);
+  const levels = useMemo(() => ({ total: countLevels(data, focusId), ...openLevels(layout) }), [data, focusId, layout]);
   const placed = useMemo(() => new Map(layout.map((n) => [n.id, n])), [layout]);
 
   /** What to do with the view once the next layout is on screen. */
@@ -191,14 +189,12 @@ function Chart({ dialogOpen }: { dialogOpen: boolean }) {
   }, [focusId]);
   const revealing = useRef(Boolean(reveal) && reveal!.n > 0);
 
-  const showLevels = (depth: number) => {
-    setMenu(null);
-    dispatch(setExpanded(expandTo(data, focusId, depth)));
+  const showLevels = (levels: number) => {
+    dispatch(setExpanded(expandTo(data, focusId, levels - 1)));
     setTimeout(() => fitRef.current(), 60);
   };
 
-  const saveImage = async (type: "png" | "svg" | "print") => {
-    setMenu(null);
+  const saveImage = async (type: ImageKind) => {
     const title = focusId ? `${data.company}: ${data.people[focusId].name}'s group` : data.company;
     const { svg, width, height } = toSvg(layout, title, (d) => colorOf(data, d));
     try {
@@ -227,7 +223,7 @@ function Chart({ dialogOpen }: { dialogOpen: boolean }) {
   const total = Object.keys(data.people).length;
 
   return (
-    <Box ref={frame} sx={{ width: "100%", height: "100%", position: "relative" }}>
+    <Box ref={frame} sx={{ width: "100%", height: "100%", position: "relative", container: "chart / inline-size" }}>
       <Button variant="contained" onClick={() => stopId && focusCard(stopId)} sx={{ position: "absolute", top: 12, left: 12, zIndex: 10, "&:not(:focus-visible)": { opacity: 0, pointerEvents: "none" } }}>Go through the chart with the arrow keys</Button>
       <ReactFlow
         nodes={nodes} edges={edges} onNodesChange={onNodesChange} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
@@ -235,7 +231,7 @@ function Chart({ dialogOpen }: { dialogOpen: boolean }) {
         panOnScroll={false} zoomOnDoubleClick={false} proOptions={{ hideAttribution: true }} aria-label="Organization chart"
       >
         <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--mui-palette-chart-dots)" />
-        {layout.length > 40 && <MiniMap pannable zoomable position="top-right" nodeColor={(n) => { const d = (n.data as CardData).node; return d.team ? "#8fa3bb" : colorOf(data, d.person!.department); }} style={{ width: 200, height: 90, border: "1px solid var(--mui-palette-chart-border)", background: "var(--mui-palette-background-paper)", borderRadius: 8 }} />}
+        {layout.length > 40 && <MiniMap pannable zoomable position="top-right" maskColor="color-mix(in srgb, var(--mui-palette-text-secondary) 28%, transparent)" nodeColor={(n) => { const d = (n.data as CardData).node; return d.team ? "#8fa3bb" : colorOf(data, d.person!.department); }} style={{ width: 200, height: 90, border: "1px solid var(--mui-palette-chart-border)", background: "var(--mui-palette-background-paper)", borderRadius: 8 }} />}
 
         <Panel position="top-left" style={{ right: 0, pointerEvents: "none" }}>
           <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, "& > *": { pointerEvents: "auto" } }}>
@@ -248,42 +244,18 @@ function Chart({ dialogOpen }: { dialogOpen: boolean }) {
                 </Breadcrumbs>
               </Paper>
             )}
-            {arranging && <Alert severity="info" variant="outlined" sx={{ bgcolor: "background.paper", py: 0 }} onClose={() => setArranging(false)}>Drag someone onto their new manager or team. You confirm before anything changes.</Alert>}
           </Box>
         </Panel>
 
         <Panel position="bottom-center" style={{ width: "max-content", maxWidth: "calc(100% - 24px)" }}>
-          <Paper variant="outlined" role="toolbar" aria-label="Chart controls" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", justifyContent: "center", gap: 0.5, px: 1, py: 0.5 }}>
-            <Tooltip title="Zoom out"><IconButton size="small" sx={noPhone} onClick={() => flow.zoomOut({ duration: 200 })} aria-label="Zoom out"><Remove /></IconButton></Tooltip>
-            <Tooltip title="Zoom in"><IconButton size="small" sx={noPhone} onClick={() => flow.zoomIn({ duration: 200 })} aria-label="Zoom in"><Add /></IconButton></Tooltip>
-            <Tooltip title="Fit to screen"><IconButton size="small" onClick={fit} aria-label="Fit to screen"><CenterFocusStrong /></IconButton></Tooltip>
-            <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
-            <Button size="small" startIcon={<UnfoldMore />} onClick={(e) => setMenu({ kind: "levels", at: e.currentTarget })}>Levels</Button>
-            {me && <Button size="small" startIcon={<MyLocation />} onClick={() => { dispatch(revealPerson(me.id)); dispatch(selectPerson(me.id)); }}>Find me</Button>}
-            <Button size="small" startIcon={<FileDownloadOutlined />} onClick={(e) => setMenu({ kind: "image", at: e.currentTarget })}>Save image</Button>
-            {role === "admin" && <Button size="small" variant={arranging ? "contained" : "text"} sx={noPhone} startIcon={<OpenWith />} aria-pressed={arranging} onClick={() => setArranging(!arranging)}>Rearrange</Button>}
-            <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
-            <Tooltip title="Give each team its own card when a manager runs two or more">
-              <FormControlLabel sx={{ mx: 0.5 }} control={<Switch size="small" checked={byTeam} onChange={(e) => dispatch(setByTeam(e.target.checked))} />} label={<Typography variant="body2">Group by team</Typography>} />
-            </Tooltip>
-          </Paper>
+          <ChartDock
+            data={data} me={me} levels={levels} large={total > 2000} byTeam={byTeam} arranging={role === "admin" ? arranging : undefined}
+            onFit={fit} onLevels={showLevels} onByTeam={(on) => dispatch(setByTeam(on))} onArrange={setArranging} onSave={(kind) => void saveImage(kind)}
+            onFindMe={() => { if (me) { dispatch(revealPerson(me.id)); dispatch(selectPerson(me.id)); } }}
+          />
         </Panel>
       </ReactFlow>
 
-      <Menu anchorEl={menu?.at} open={menu?.kind === "levels"} onClose={() => setMenu(null)}>
-        <MenuItem onClick={() => showLevels(0)}>Top only</MenuItem>
-        <MenuItem onClick={() => showLevels(1)}>1 level down</MenuItem>
-        <MenuItem onClick={() => showLevels(2)}>2 levels down</MenuItem>
-        <MenuItem onClick={() => showLevels(3)}>3 levels down</MenuItem>
-        <MenuItem onClick={() => showLevels(1000)}>
-          <ListItemText primary="All levels" secondary={total > 2000 ? "Large chart. Tip: open a person, then choose Show only their group in the ⋮ menu." : undefined} />
-        </MenuItem>
-      </Menu>
-      <Menu anchorEl={menu?.at} open={menu?.kind === "image"} onClose={() => setMenu(null)}>
-        <MenuItem onClick={() => void saveImage("png")}><ListItemText primary="PNG" secondary="For slides and documents" /></MenuItem>
-        <MenuItem onClick={() => void saveImage("svg")}><ListItemText primary="SVG" secondary="Stays sharp when printed large" /></MenuItem>
-        <MenuItem onClick={() => void saveImage("print")}><ListItemText primary="Print or PDF" secondary="On one page, so fewer levels print larger" /></MenuItem>
-      </Menu>
     </Box>
   );
 }

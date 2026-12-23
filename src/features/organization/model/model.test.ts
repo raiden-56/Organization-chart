@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { addPerson, applyPatch, diff, movePeople, removePerson, removeTeam, saveTeam, setAdmins, switchTeam, updatePerson } from "./ops";
 import { blankOrg, largeOrg, sampleOrg } from "./seed";
 import { chainTo, checkHealth, groupReports, indexOrg, roleOf, searchPeople } from "./view";
-import { expandTo, layoutOrg, teamKey, toSvg } from "./layout";
+import { countLevels, expandTo, layoutOrg, openLevels, teamKey, toSvg } from "./layout";
 import { cellText, decodeBytes, findHeader, guessMapping, parseText, PEOPLE_HEADER, planImport, TEAMS_HEADER, toCsv, toRows } from "./sheet";
 import type { Grid, ImportMode } from "./sheet";
 import type { OrgData } from "../types/org";
@@ -33,6 +33,15 @@ describe("managers with several teams", () => {
       expect(nodes.some((n) => n.id === teamKey("T1"))).toBe(byTeam);
       expect(nodes.some((n) => n.id === teamKey("T8"))).toBe(false); // one-team managers get no extra level
     }
+  });
+
+  it("knows how many levels are open, wholly or in part", () => {
+    const total = countLevels(org, null);
+    const open = (expanded: Record<string, true>) => openLevels(layoutOrg(org, { expanded, byTeam: true }));
+    for (let n = 1; n <= total; n++) expect(open(expandTo(org, null, n - 1))).toEqual({ full: n, deepest: n });
+    // Only one branch opened further, down to the people in Priya's teams.
+    expect(open({ ...expandTo(org, null, 1), 2: true, 5: true, 12: true, [teamKey("T1")]: true })).toEqual({ full: 2, deepest: 5 });
+    expect(countLevels(org, "12")).toBeLessThan(total);
   });
 
   it("never overlaps cards", () => {

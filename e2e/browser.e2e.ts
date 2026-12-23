@@ -86,6 +86,26 @@ test("edits, plans and the choice of theme survive a reload", async ({ page }) =
   await expect(page.getByText("Try it")).toBeVisible();
 });
 
+test("the bar under the chart opens levels, groups teams and says what is on", async ({ page }) => {
+  await page.goto(BROWSER);
+  const bar = page.getByRole("toolbar", { name: "Chart controls" });
+  await expect(bar.getByRole("group", { name: "Levels: 2 of 6 open" })).toBeVisible();
+  await bar.getByRole("button", { name: "Open 4 levels" }).click();
+  await expect(bar.getByRole("group", { name: "Levels: 4 of 6 open" })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "Open 4 levels" })).toHaveAttribute("aria-pressed", "true");
+  await bar.getByRole("button", { name: "Show only the top" }).click();
+  await expect(page.locator("[data-card]")).toHaveCount(1);
+  await search(page, "Lisa Chang");
+  await expect(card(page, "Platform Services")).toBeVisible();
+  await bar.getByRole("button", { name: "Group by team" }).click();
+  await expect(card(page, "Platform Services")).toHaveCount(0);
+  await bar.getByRole("button", { name: "Rearrange" }).click();
+  await expect(bar.getByRole("button", { name: "Rearrange" })).toHaveAttribute("aria-pressed", "true");
+  await accessible(page);
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(bar.getByRole("button", { name: "Rearrange" })).toHaveAttribute("aria-pressed", "false");
+});
+
 test("two tabs stay together", async ({ page, context }) => {
   await page.goto(BROWSER);
   await search(page, "Priya Patel");

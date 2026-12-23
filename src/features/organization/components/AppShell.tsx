@@ -80,7 +80,7 @@ export function AppShell() {
         </Box>
       </Box>
       {dialog && <Suspense fallback={null}><DialogHost key={`dialog-${dialog.n}`} request={dialog.request} onClose={() => setDialog(null)} /></Suspense>}
-      <Snackbar key={`notice-${notice?.key}`} sx={{ bottom: { xs: 100, sm: 84 } }} open={Boolean(notice?.text)} autoHideDuration={notice?.tone === "error" ? 9000 : 6000} anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+      <Snackbar key={`notice-${notice?.key}`} sx={{ bottom: { xs: 100, sm: 118 } }} open={Boolean(notice?.text)} autoHideDuration={notice?.tone === "error" ? 9000 : 6000} anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
         onClose={(_, reason) => { if (reason !== "clickaway") dispatch(dismissNotice()); }}>
         <Alert severity={notice?.tone ?? "info"} variant="filled" onClose={() => dispatch(dismissNotice())}
           action={notice?.undoId ? <Button color="inherit" size="small" onClick={() => { dispatch(dismissNotice()); void dispatch(undo(notice.undoId!)); }}>Undo</Button> : undefined}>

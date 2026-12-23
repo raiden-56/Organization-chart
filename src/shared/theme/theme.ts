@@ -54,6 +54,8 @@ const theme = responsiveFontSizes(createTheme({
     MuiOutlinedInput: { styleOverrides: { root: ({ theme: t }) => ({ backgroundColor: t.vars!.palette.background.paper }) } },
     // The lighter shade MUI lays over dark surfaces would make cards and inputs different greys.
     MuiPaper: { styleOverrides: { root: { backgroundImage: "none" } } },
+    // Solid, so text underneath doesn't show through.
+    MuiTooltip: { styleOverrides: { tooltip: { backgroundColor: "#37424e" } } },
     MuiTab: { styleOverrides: { root: { textTransform: "none", fontWeight: 600 } } },
     MuiLink: { defaultProps: { underline: "hover" } },
   },

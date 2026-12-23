@@ -21,7 +21,7 @@ const CAN: [string, boolean, boolean, boolean][] = [
 
 const topics = (server: boolean): [string, string[]][] => [
   ["Find someone", ["Press / and type a name, job title, department, location or team.", "Choose a result and the chart opens down to that person.", "Find me takes you to your own place in the chart.", "To point a colleague to someone, open the person and choose Copy link in the ⋮ menu."]],
-  ["Read the chart", ["The number under a card is how many direct reports it opens.", "Levels opens or closes the whole chart at once.", "In a large organization, open a person, then choose Show only their group in the ⋮ menu."]],
+  ["Read the chart", ["The number under a card is how many direct reports it opens.", "The Levels bars open or close the whole chart at once. Each bar is one level, and pale bars are open only in places.", "In a large organization, open a person, then choose Show only their group in the ⋮ menu."]],
   ["Use the keyboard", ["Press Tab until you are on a card, then use the arrow keys: down to someone's reports, up to their manager, left and right to people beside them.", "Enter opens the details. Plus and minus open and close a card. Home goes to the top."]],
   ["Your own profile", ["Open the menu with your name at the top right and choose Edit your profile.", "Light and dark appearance are in the same menu."]],
   ["Managers with several teams", ["When a manager runs two or more teams, each team gets its own card under them. Turn this off with Group by team.", "A manager with one team has no extra card.", "A member who reports to someone else is counted on the team card and stays under their own manager in the chart."]],
