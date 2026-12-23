@@ -4,9 +4,10 @@ import { Box, Button, IconButton, ListSubheader, Menu, MenuItem, Paper, Typograp
 import { Add, EditOutlined, MoreVert } from "@mui/icons-material";
 import type { Person } from "../types/org";
 import { useOrg } from "../hooks/useOrganization";
-import { change, decideRequest, describeRequest, revealPerson, selectPerson, selectTeam } from "../store/organizationSlice";
+import { revealPerson, run, selectPerson, selectTeam } from "../store/organizationSlice";
+import { describeRequest } from "../model/commands";
 import { groupReports } from "../model/view";
-import { isBelow, switchTeam } from "../model/ops";
+import { isBelow } from "../model/ops";
 import { useDialogs } from "../components/dialogContext";
 import { Page, PersonRow, Tag } from "../components/bits";
 import { plural } from "../utils/text";
@@ -14,11 +15,11 @@ import { plural } from "../utils/text";
 const TONE = { pending: "amber", approved: "green", declined: "red", withdrawn: "neutral" } as const;
 const STATE = { pending: "Waiting", approved: "Approved", declined: "Declined", withdrawn: "Withdrawn" };
 
-export function MyTeamsPage() {
-  const { data, doc, index, me, role, dispatch } = useOrg();
+export default function MyTeamsPage() {
+  const { data, doc, index, me, role, view, dispatch } = useOrg();
   const ask = useDialogs();
   const [menu, setMenu] = useState<{ at: HTMLElement; person: Person; from: string | null } | null>(null);
-  if (!me || (role === "employee")) return <Navigate to="/organization" replace />;
+  if (!me || role === "employee" || view !== "live") return <Navigate to="/organization" replace />;
 
   const { groups, rest } = groupReports(data, me.id);
   const requests = doc.requests.filter((r) => r.byId === me.id);
@@ -33,9 +34,7 @@ export function MyTeamsPage() {
     if (!menu) return;
     const { person, from } = menu;
     setMenu(null);
-    dispatch(change((d) => switchTeam(d, person.id, from, toId), `${person.name} is now in ${toId ? data.teams[toId].name : "no team"}`, {
-      managerMay: (d, id) => (isBelow(d.people, person.id, id) || (from !== null && d.teams[from]?.managerId === id)) && [from, toId].every((t) => t === null || d.teams[t]?.managerId === id),
-    }));
+    void dispatch(run({ type: "switchTeam", personId: person.id, from, to: toId }, { tellErrors: true }));
   };
 
   return (
@@ -91,7 +90,7 @@ export function MyTeamsPage() {
                   </Typography>
                 </Box>
                 <Tag tone={TONE[r.status]}>{STATE[r.status]}</Tag>
-                {r.status === "pending" && <Button size="small" onClick={() => dispatch(decideRequest(r.id, "withdrawn"))}>Withdraw</Button>}
+                {r.status === "pending" && <Button size="small" onClick={() => void dispatch(run({ type: "decide", id: r.id, status: "withdrawn", reply: "" }, { tellErrors: true }))}>Withdraw</Button>}
               </Box>
             ))}
           </Paper>

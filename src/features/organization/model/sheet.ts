@@ -9,7 +9,7 @@ export interface SheetTab {
 
 export type Field =
   | "id" | "name" | "lastName" | "email" | "title" | "department"
-  | "location" | "manager" | "dotted" | "teams" | "status";
+  | "location" | "manager" | "dotted" | "teams" | "status" | "phone" | "startDate";
 
 /** Which column (by position) fills each field. A missing field is left alone. */
 export type Mapping = Partial<Record<Field, number>>;
@@ -25,6 +25,8 @@ export const FIELDS: { key: Field; label: string; hint: string; match: string[] 
   { key: "manager", label: "Reports to", hint: "Manager's ID, email or full name", match: ["managerid", "reportsto", "manageremail", "manager", "supervisor", "supervisorid", "linemanager", "managername", "reportsinto", "reportingmanager", "boss", "managersemail", "reportingto", "supervisorname"] },
   { key: "dotted", label: "Dotted-line managers", hint: "Separate several with ;", match: ["dottedlinemanagerids", "dottedline", "dottedlinemanager", "dottedlinemanagers", "matrixmanager", "secondarymanager", "functionalmanager"] },
   { key: "teams", label: "Teams", hint: "Separate several with ;", match: ["teams", "team", "teamname", "squad", "squads", "teamnames", "teamids", "group"] },
+  { key: "phone", label: "Phone", hint: "", match: ["phone", "phonenumber", "workphone", "mobile", "mobilephone", "telephone", "businessphone"] },
+  { key: "startDate", label: "Start date", hint: "Such as 2024-03-01", match: ["startdate", "hiredate", "joiningdate", "dateofjoining", "joindate", "originalhiredate", "doj"] },
   { key: "status", label: "Status", hint: "Active, On leave, Open position or Left", match: ["status", "employmentstatus", "employeestatus", "workerstatus"] },
 ];
 
@@ -49,7 +51,7 @@ export function parseText(input: string): Grid {
   const endCell = () => {
     const t = cellText(cell);
     // Our own CSV export guards formulas with a leading apostrophe.
-    row.push(/^'[=+\-@]/.test(t) ? t.slice(1) : t);
+    row.push(t.replace(GUARDED, "$1"));
     cell = "";
   };
   for (let i = 0; i < text.length; i++) {
@@ -150,6 +152,28 @@ function parseStatus(value: string): PersonStatus | "left" | null {
   return LEFT.has(s) ? "left" : null;
 }
 
+/** Only dates that can be read one way. 03/04/2024 means different days in different countries. */
+export function parseDate(value: string): string | null {
+  const iso = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T ].*)?$/.exec(value);
+  const dayFirst = /^(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{4})$/.exec(value);
+  const named = /^(?:(\d{1,2})[- ]([a-z]{3})[a-z]*|([a-z]{3})[a-z]* (\d{1,2})),?[- ](\d{4})$/i.exec(value);
+  let y = 0, m = 0, d = 0;
+  if (iso) [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+  else if (named) {
+    [y, d] = [Number(named[5]), Number(named[1] ?? named[4])];
+    m = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf((named[2] ?? named[3]).toLowerCase()) + 1;
+  } else if (dayFirst) {
+    const [a, b] = [Number(dayFirst[1]), Number(dayFirst[2])];
+    y = Number(dayFirst[3]);
+    if (a > 12) [d, m] = [a, b];
+    else if (b > 12 || a === b) [m, d] = [a, b];
+    else return null;
+  } else return null;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (y < 1900 || y > 2200 || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null;
+  return date.toISOString().slice(0, 10);
+}
+
 const list = (value: string) => value.split(/[;|\n]/).map((s) => s.trim()).filter(Boolean);
 
 /** Finds people by ID, then email, then full name if only one person has it. */
@@ -212,7 +236,16 @@ export function planImport(
   const leavers = new Set<string>();
   const drafts: { row: number; cells: string[]; id: string; person: Person }[] = [];
   let total = 0;
-  let nextNumber = 1;
+  let nextNumber = (data.last?.E ?? 0) + 1;
+
+  const startDate = (cells: string[], row: number, was?: string) => {
+    const v = cell(cells, "startDate");
+    if (v === undefined || (v === "" && !replace)) return was;
+    if (v === "-" || v === "") return undefined;
+    const date = parseDate(v);
+    if (!date) say("warning", row, `Start date "${v}" isn't clear, so it was left out. Write it as 2024-03-01.`);
+    return date ?? was;
+  };
 
   body.forEach((cells, i) => {
     if (!cells.some(Boolean) || map.name === undefined) return;
@@ -288,6 +321,8 @@ export function planImport(
       title,
       department: text("department", base.department),
       location: text("location", base.location),
+      phone: text("phone", base.phone ?? "") || undefined,
+      startDate: startDate(cells, row, base.startDate),
       status: map.status === undefined || (!statusText && !replace) ? base.status : status === "left" ? base.status : (status ?? "active"),
     };
     drafts.push({ row, cells, id, person: next });
@@ -397,7 +432,7 @@ export function planImport(
       ?? (t.id ? data.teams[t.id] : undefined);
     if (t.id && isReservedKey(t.id)) { say("error", t.row, `Teams sheet: "${t.id}" can't be used as a team ID.`); continue; }
     if (!t.name && !existing) { say("error", t.row, "Teams sheet: the team name is missing."); continue; }
-    const id = existing?.id ?? (t.id || newId("T", { ...data.teams, ...teams }));
+    const id = existing?.id ?? (t.id || newId("T", { ...data.teams, ...teams }, data.last?.T));
     let managerId = replace ? null : (existing?.managerId ?? null);
     if (t.manager === "-") managerId = null;
     else if (t.manager) {
@@ -435,7 +470,7 @@ export function planImport(
         }
         let team = hit;
         if (!team) {
-          team = { id: newId("T", { ...data.teams, ...teams }), name: ref, managerId: null, department: p.department, description: "" };
+          team = { id: newId("T", { ...data.teams, ...teams }, data.last?.T), name: ref, managerId: null, department: p.department, description: "" };
           teams[team.id] = team;
           byTeamName.set(key, [team]);
           invented.set(key, { team, votes: new Map() });
@@ -500,8 +535,8 @@ export function describeChange(before: OrgData, after: OrgData, a: Person, b: Pe
   const teams = (d: OrgData, ids: string[]) => ids.map((t) => d.teams[t]?.name ?? t).join(", ") || "None";
   const same = (x: string[], y: string[]) => x.length === y.length && x.every((v, i) => v === y[i]);
   const out: PersonChange["fields"] = [];
-  const text: [string, keyof Person][] = [["Name", "name"], ["Email", "email"], ["Job title", "title"], ["Department", "department"], ["Location", "location"]];
-  for (const [label, key] of text) if (a[key] !== b[key]) out.push({ label, from: String(a[key]) || "Blank", to: String(b[key]) || "Blank" });
+  const text: [string, keyof Person][] = [["Name", "name"], ["Email", "email"], ["Job title", "title"], ["Department", "department"], ["Location", "location"], ["Phone", "phone"], ["Start date", "startDate"], ["About", "about"]];
+  for (const [label, key] of text) if ((a[key] ?? "") !== (b[key] ?? "")) out.push({ label, from: String(a[key] ?? "") || "Blank", to: String(b[key] ?? "") || "Blank" });
   if (a.managerId !== b.managerId) out.push({ label: "Reports to", from: who(before, a.managerId), to: who(after, b.managerId) });
   if (a.status !== b.status) out.push({ label: "Status", from: statusLabel(a.status), to: statusLabel(b.status) });
   if (!same(a.teamIds, b.teamIds)) out.push({ label: "Teams", from: teams(before, a.teamIds), to: teams(after, b.teamIds) });
@@ -532,7 +567,7 @@ function readTeams(rows: Grid) {
 
 export const isTeamsTab = (tab: SheetTab) => norm(tab.name) === "teams";
 
-export const PEOPLE_HEADER = ["Employee ID", "Full name", "Email", "Job title", "Department", "Location", "Manager ID", "Manager name", "Dotted-line manager IDs", "Teams", "Status"];
+export const PEOPLE_HEADER = ["Employee ID", "Full name", "Email", "Job title", "Department", "Location", "Manager ID", "Manager name", "Dotted-line manager IDs", "Teams", "Status", "Phone", "Start date"];
 export const TEAMS_HEADER = ["Team ID", "Team name", "Manager ID", "Manager name", "Department", "Description", "Members"];
 
 /** Managers come before their reports, so the file reads top-down. */
@@ -563,15 +598,20 @@ export function toRows(data: OrgData): { people: Grid; teams: Grid } {
     people: [...ordered].map((p) => [
       p.id, p.name, p.email, p.title, p.department, p.location, p.managerId ?? "", boss(p.managerId),
       p.dottedIds.join("; "), p.teamIds.flatMap((t) => (data.teams[t] ? [label(data.teams[t])] : [])).join("; "), statusLabel(p.status),
+      p.phone ?? "", p.startDate ?? "",
     ]),
     teams: teams.map((t) => [t.id, t.name, t.managerId ?? "", boss(t.managerId), t.department, t.description, String(size.get(t.id) ?? 0)]),
   };
 }
 
+const FORMULA = /((?:^|[;\r\n\t]) *)(?=[=+\-@\t\r])/g;
+const GUARDED = /((?:^|[;\r\n\t]) *)'(?=[=+\-@\t\r])/g;
+
 export function toCsv(header: string[], rows: Grid): string {
   const cell = (v: string) => {
-    // Stops a cell such as =HYPERLINK(...) from running when the file is opened in Excel.
-    const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
+    // Stops a cell such as =HYPERLINK(...) from running when the file is opened in Excel. Where Excel separates by
+    // semicolon it also starts a new cell after one, even inside quotes.
+    const safe = v.replace(FORMULA, "$1'");
     return /[",;\r\n\t]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
   return `\ufeff${[header, ...rows].map((r) => r.map(cell).join(",")).join("\r\n")}\r\n`;

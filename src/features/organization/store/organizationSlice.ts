@@ -1,16 +1,15 @@
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import type { PayloadAction } from "@reduxjs/toolkit";
-import type { ChangeRequest, HistoryEntry, OrgData, OrgDocument, Person, Result, Role } from "../types/org";
-import { organizationApi } from "../api/organizationApi";
-import { addPerson, applyPatch, diff, isBelow, movePeople, OrgError, removePerson } from "../model/ops";
-import { sampleOrg } from "../model/seed";
-import { indexOrg, roleOf } from "../model/view";
+import type { Delta, OrgData, OrgDocument, PlanSummary, Result } from "../types/org";
+import { backend } from "../api";
+import { ApiError } from "../api/backend";
+import type { Current, Entry, Loaded, OpenPlan, Ran } from "../api/backend";
+import type { Command } from "../model/commands";
+import { applyPatch, isBelow, OrgError } from "../model/ops";
+import type { Side } from "../model/plan";
+import { indexOrg } from "../model/view";
 import { expandTo, teamKey } from "../model/layout";
 import type { AppDispatch, RootState } from "./store";
-
-const USER_KEY = "org-chart-user";
-const HISTORY_LIMIT = 300;
-const UNDO_LIMIT = 40;
 
 export interface Notice {
   key: number;
@@ -20,9 +19,22 @@ export interface Notice {
 }
 
 export interface OrganizationState {
-  status: "loading" | "ready" | "error";
+  status: "loading" | "ready" | "error" | "entry";
   error: string | null;
+  /** What to show instead of the chart: setting up, signing in or choosing a password. */
+  entry: Entry | null;
+  /** The real organization. */
+  live: OrgDocument | null;
+  /** The plan being worked on, if any. */
+  plan: OpenPlan | null;
+  /** A moment being looked back at, if any. */
+  past: { at: string; data: OrgData } | null;
+  /** Whichever of the three is on screen. Follows from them; never set directly. */
   doc: OrgDocument | null;
+  plans: PlanSummary[];
+  /** The first recorded change: how far back it is possible to look. */
+  since: string | null;
+  online: boolean;
   userId: string | null;
   /** Person whose details panel is open. */
   selectedId: string | null;
@@ -38,13 +50,14 @@ export interface OrganizationState {
 }
 
 const initialState: OrganizationState = {
-  status: "loading", error: null, doc: null, userId: null, selectedId: null, selectedTeamId: null,
-  reveal: null, focusId: null, expanded: {}, byTeam: true, notice: null,
+  status: "loading", error: null, entry: null, live: null, plan: null, past: null, doc: null, plans: [], since: null, online: true,
+  userId: null, selectedId: null, selectedTeamId: null, reveal: null, focusId: null, expanded: {}, byTeam: true, notice: null,
 };
 
-export const fetchOrganization = createAsyncThunk("organization/load", async () => {
-  const stored = await organizationApi.load();
-  return stored ?? { rev: 0, data: sampleOrg(), requests: [], history: [] };
+/** Opens the app: signing in when that is needed, the organization otherwise. */
+export const start = createAsyncThunk("organization/start", async (): Promise<{ entry: Entry } | { loaded: Loaded }> => {
+  const entry = await backend.entry();
+  return entry.state === "ready" ? { loaded: await backend.load() } : { entry };
 });
 
 function openAt(state: OrganizationState, id: string) {
@@ -61,22 +74,44 @@ function openAt(state: OrganizationState, id: string) {
   }
 }
 
-/** Drop references to people and teams that no longer exist. */
-function tidy(state: OrganizationState) {
-  const { people, teams, adminIds } = state.doc!.data;
+/** Works out what is on screen, and drops references to people and teams that aren't in it. */
+function settle(state: OrganizationState) {
+  if (!state.live) return;
+  state.doc = state.past ? { rev: state.live.rev, data: state.past.data, requests: [], history: [] } : (state.plan?.doc ?? state.live);
+  const { people, teams } = state.doc.data;
   if (state.selectedId && !people[state.selectedId]) state.selectedId = null;
   if (state.selectedTeamId && !teams[state.selectedTeamId]) state.selectedTeamId = null;
   if (state.focusId && !people[state.focusId]) state.focusId = null;
-  if (!state.userId || !people[state.userId]) state.userId = adminIds[0] ?? null;
+  // Without a server anyone may act as anyone, so there is always somebody to be.
+  if (backend.kind === "browser" && (!state.userId || !state.live.data.people[state.userId])) state.userId = state.live.data.adminIds[0] ?? null;
+}
+
+/** The document after a change, or null when something in between was missed. */
+export function applyDelta(doc: OrgDocument, d: Delta): OrgDocument | null {
+  if (doc.rev >= d.rev) return doc;
+  if (doc.rev !== d.from) return null;
+  const history = [...d.history, ...doc.history].slice(0, 300);
+  return {
+    rev: d.rev, data: applyPatch(doc.data, d.after), requests: d.requests ?? doc.requests,
+    history: d.undone ? history.map((h) => (h.id === d.undone ? { ...h, undone: true } : h)) : history,
+  };
 }
 
 const organizationSlice = createSlice({
   name: "organization",
   initialState,
   reducers: {
-    replaced(state, action: PayloadAction<OrgDocument>) {
-      state.doc = action.payload;
-      tidy(state);
+    /** New versions of what is held here; anything left out stays as it is. */
+    received(state, { payload }: PayloadAction<{ live?: OrgDocument; plan?: OpenPlan | null; past?: OrganizationState["past"]; plans?: PlanSummary[]; since?: string | null; userId?: string | null }>) {
+      Object.assign(state, payload);
+      if (state.live && !state.since && state.live.history.length) state.since = state.live.history.at(-1)!.at;
+      settle(state);
+    },
+    leftForEntry(state, action: PayloadAction<Entry>) {
+      return { ...initialState, status: "entry", entry: action.payload, notice: state.notice };
+    },
+    setOnline(state, action: PayloadAction<boolean>) {
+      state.online = action.payload;
     },
     notify(state, action: PayloadAction<Omit<Notice, "key">>) {
       state.notice = { ...action.payload, key: (state.notice?.key ?? 0) + 1 };
@@ -85,7 +120,7 @@ const organizationSlice = createSlice({
       if (state.notice) state.notice.text = "";
     },
     viewAs(state, action: PayloadAction<string>) {
-      state.userId = action.payload;
+      if (backend.kind === "browser") state.userId = action.payload;
     },
     selectPerson(state, action: PayloadAction<string | null>) {
       state.selectedId = action.payload;
@@ -127,18 +162,21 @@ const organizationSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
-      .addCase(fetchOrganization.pending, (state) => {
+      .addCase(start.pending, (state) => {
         state.status = "loading";
         state.error = null;
       })
-      .addCase(fetchOrganization.fulfilled, (state, action) => {
-        state.status = "ready";
-        state.doc = action.payload;
-        state.expanded = expandTo(action.payload.data, null, 1);
-        state.userId = readUser();
-        tidy(state);
+      .addCase(start.fulfilled, (state, { payload }) => {
+        if ("entry" in payload) {
+          state.status = "entry";
+          state.entry = payload.entry;
+          return;
+        }
+        const { doc, ...rest } = payload.loaded;
+        Object.assign(state, rest, { status: "ready", entry: null, live: doc, plan: null, past: null, expanded: expandTo(doc.data, null, 1) });
+        settle(state);
       })
-      .addCase(fetchOrganization.rejected, (state, action) => {
+      .addCase(start.rejected, (state, action) => {
         state.status = "error";
         state.error = action.error.message ?? "The organization could not be opened.";
       });
@@ -146,162 +184,180 @@ const organizationSlice = createSlice({
 });
 
 export const {
-  replaced, notify, dismissNotice, viewAs, selectPerson, selectTeam, revealPerson,
+  received, leftForEntry, setOnline, notify, dismissNotice, viewAs, selectPerson, selectTeam, revealPerson,
   focusOn, toggleExpand, setExpanded, setByTeam,
 } = organizationSlice.actions;
 
-function readUser(): string | null {
-  try { return localStorage.getItem(USER_KEY); } catch { return null; }
-}
-
-export function rememberUser(id: string | null) {
-  try { if (id) localStorage.setItem(USER_KEY, id); } catch { /* private window: the choice lasts until reload */ }
-}
-
 type Thunk<T> = (dispatch: AppDispatch, getState: () => RootState) => T;
 
-const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+const current = (s: OrganizationState): Current => ({ live: s.live!, userId: s.userId, plan: s.plan });
 
-function actor(state: OrganizationState): { person: Person; role: Role } {
-  const data = state.doc!.data;
-  const person = state.userId ? data.people[state.userId] : undefined;
-  if (!person) throw new OrgError("Choose who you are first.");
-  return { person, role: roleOf(data, person.id) };
+/** Turns anything that can go wrong into a message, and goes to the sign-in page when a session has ended. */
+function failed(dispatch: AppDispatch, e: unknown): { ok: false; error: string } {
+  if (e instanceof ApiError && e.status === 401) {
+    void dispatch(signedOut());
+    return { ok: false, error: e.message };
+  }
+  if (e instanceof OrgError || e instanceof ApiError) return { ok: false, error: e.message };
+  console.error(e);
+  return { ok: false, error: "This couldn't be saved. If it keeps happening, download an Excel copy and reload the page." };
 }
 
-function logged(doc: OrgDocument, next: OrgData, byName: string, summary: string, detail: string[]): OrgDocument {
-  const entry: HistoryEntry = { id: uid(), at: new Date().toISOString(), byName, summary, detail, before: diff(doc.data, next) };
-  const history = [entry, ...doc.history].slice(0, HISTORY_LIMIT)
-    .map((h, i) => (i >= UNDO_LIMIT && h.before ? { ...h, before: null } : h));
-  return { ...doc, rev: doc.rev + 1, data: next, history };
+export function signedOut(): Thunk<Promise<void>> {
+  return async (dispatch) => {
+    const entry = await backend.entry().catch((): Entry => ({ state: "signIn", sso: null }));
+    if (entry.state !== "ready") dispatch(leftForEntry(entry));
+    else void dispatch(start());
+  };
 }
 
-interface ChangeOptions {
-  detail?: string[];
-  /** Set when a manager may do this too, for something inside their own area. */
-  managerMay?: (data: OrgData, me: string) => boolean;
+/** Fetches everything again without disturbing what is open. Does nothing visible when it was up to date. */
+export function reload(): Thunk<Promise<void>> {
+  return async (dispatch, getState) => {
+    try {
+      const { doc, ...rest } = await backend.load();
+      const s = getState().organization;
+      if (s.status !== "ready") return;
+      dispatch(received({ ...rest, ...(doc.rev !== s.live?.rev || rest.userId !== s.userId || doc.history.length !== s.live.history.length ? { live: doc } : {}) }));
+      if (s.plan) await dispatch(openPlan(s.plan.summary.id, true));
+    } catch (e) {
+      failed(dispatch, e);
+    }
+  };
+}
+
+/** Takes in a change made here or by someone else. */
+export function takeDelta(delta: Delta): Thunk<void> {
+  return (dispatch, getState) => {
+    const s = getState().organization;
+    if (delta.planId) {
+      if (s.plan?.summary.id !== delta.planId) return;
+      const doc = applyDelta(s.plan.doc, delta);
+      if (doc) dispatch(received({ plan: { ...s.plan, doc } }));
+      else void dispatch(openPlan(delta.planId, true));
+      return;
+    }
+    const live = s.live && applyDelta(s.live, delta);
+    if (live) dispatch(received({ live }));
+    else void dispatch(reload());
+  };
+}
+
+function take(dispatch: AppDispatch, getState: () => RootState, ran: Ran, planId: string | null, quiet?: boolean) {
+  if (ran.delta) dispatch(takeDelta(ran.delta));
+  else if (ran.doc) {
+    const { plan } = getState().organization;
+    if (!planId) dispatch(received({ live: ran.doc }));
+    else if (plan) dispatch(received({ plan: { ...plan, doc: ran.doc } }));
+  }
+  if (ran.text && !quiet) dispatch(notify({ text: ran.text, tone: ran.tone, undoId: ran.undoId }));
+}
+
+interface RunOptions {
+  /** Show whoever the change was about in the chart afterwards. */
+  reveal?: boolean;
+  /** For buttons with nowhere of their own to show a problem. */
+  tellErrors?: boolean;
   quiet?: boolean;
 }
 
-/** The single way the organization is edited: checks permission, applies, records history, offers undo. */
-export function change(edit: (data: OrgData) => OrgData, summary: string, options: ChangeOptions = {}): Thunk<Result> {
-  return (dispatch, getState) => {
-    const state = getState().organization;
-    const doc = state.doc!;
+/** The single way anything is edited. In a plan, only the plan changes. */
+export function run(command: Command, { reveal, tellErrors, quiet }: RunOptions = {}): Thunk<Promise<Result>> {
+  return async (dispatch, getState) => {
+    const s = getState().organization;
     try {
-      const { person, role } = actor(state);
-      if (role !== "admin" && !options.managerMay?.(doc.data, person.id)) throw new OrgError("Only an admin can do this.");
-      const next = edit(doc.data);
-      if (next === doc.data) return { ok: true };
-      const saved = logged(doc, next, person.name, summary, options.detail ?? []);
-      dispatch(replaced(saved));
-      if (!options.quiet) dispatch(notify({ text: summary, tone: "success", undoId: saved.history[0].id }));
+      if (s.past) throw new OrgError("You are looking at the past, which can't be changed.");
+      const planId = s.plan?.summary.id ?? null;
+      const ran = await backend.run(current(s), command, planId);
+      take(dispatch, getState, ran, planId, quiet);
+      if (reveal && ran.personId) dispatch(revealPerson(ran.personId));
       return { ok: true };
     } catch (e) {
-      if (!(e instanceof OrgError)) throw e;
-      return { ok: false, error: e.message };
+      const result = failed(dispatch, e);
+      if (tellErrors) dispatch(notify({ text: result.error, tone: "error" }));
+      return result;
     }
   };
 }
 
-/** Only the latest change that hasn't been undone can be, otherwise later edits would be overwritten. */
-export const nextUndo = (doc: OrgDocument) => {
-  const latest = doc.history.find((h) => !h.undone);
-  return latest?.before ? latest : null;
-};
+export const undo = (id: string) => run({ type: "undo", id }, { tellErrors: true });
 
-export function undo(id: string): Thunk<void> {
-  return (dispatch, getState) => {
-    const state = getState().organization;
-    const doc = state.doc!;
-    const entry = nextUndo(doc);
-    if (!entry || entry.id !== id) {
-      dispatch(notify({ text: "Something else changed since, so this can't be undone on its own. See Change history.", tone: "error" }));
-      return;
-    }
-    const { person, role } = actor(state);
-    if (role !== "admin" && entry.byName !== person.name) {
-      dispatch(notify({ text: "Only an admin can undo someone else's change.", tone: "error" }));
-      return;
-    }
-    const history = doc.history.map((h) => (h.id === id ? { ...h, undone: true, before: null } : h));
-    dispatch(replaced({ ...doc, rev: doc.rev + 1, data: applyPatch(doc.data, entry.before!), history }));
-    dispatch(notify({ text: `Undone: ${entry.summary}`, tone: "info" }));
-  };
-}
-
-/** Swap in a whole different organization (sample, blank or restored backup). */
-export function startOver(data: OrgData, summary: string): Thunk<void> {
-  return (dispatch, getState) => {
-    const doc = getState().organization.doc!;
-    dispatch(replaced({ rev: doc.rev + 1, data, requests: [], history: [] }));
-    dispatch(viewAs(data.adminIds[0]));
-    dispatch(focusOn(null));
-    dispatch(selectPerson(null));
-    dispatch(setExpanded(expandTo(data, null, 1)));
-    dispatch(notify({ text: summary, tone: "success" }));
-  };
-}
-
-export type RequestInput = Pick<ChangeRequest, "kind" | "personId" | "personName" | "managerId" | "teamId" | "person" | "note">;
-
-export function submitRequest(input: RequestInput): Thunk<Result> {
-  return (dispatch, getState) => {
-    const state = getState().organization;
-    const doc = state.doc!;
-    try {
-      const { person, role } = actor(state);
-      if (role === "employee") throw new OrgError("Only managers can ask for changes.");
-      const target = input.kind === "add" ? input.managerId : input.personId;
-      if (target !== person.id && !(target && isBelow(doc.data.people, target, person.id))) {
-        throw new OrgError("You can only ask for changes to people below you.");
-      }
-      if (doc.requests.some((r) => r.status === "pending" && r.kind !== "add" && r.personId === input.personId && input.kind !== "add")) {
-        throw new OrgError(`There is already an open request about ${input.personName}.`);
-      }
-      const request: ChangeRequest = { ...input, id: uid(), byId: person.id, byName: person.name, at: new Date().toISOString(), status: "pending" };
-      dispatch(replaced({ ...doc, rev: doc.rev + 1, requests: [request, ...doc.requests] }));
-      dispatch(notify({ text: "Request sent to your admins", tone: "success" }));
-      return { ok: true };
-    } catch (e) {
-      if (!(e instanceof OrgError)) throw e;
-      return { ok: false, error: e.message };
-    }
-  };
-}
-
-export function describeRequest(data: OrgData, r: ChangeRequest): string {
-  const name = (id?: string | null) => (id ? (data.people[id]?.name ?? "someone who has left") : "nobody");
-  const team = r.teamId && data.teams[r.teamId] ? ` in ${data.teams[r.teamId].name}` : "";
-  if (r.kind === "add") return `Add ${r.personName} (${r.person?.title || "no title"}) under ${name(r.managerId)}${team}`;
-  if (r.kind === "move") return `Move ${r.personName} to report to ${name(r.managerId)}${team}`;
-  return `Remove ${r.personName} from the chart`;
-}
-
-export function decideRequest(id: string, status: "approved" | "declined" | "withdrawn", reply = ""): Thunk<Result> {
-  return (dispatch, getState) => {
-    const request = getState().organization.doc!.requests.find((r) => r.id === id);
-    if (!request || request.status !== "pending") return { ok: false, error: "This request has already been handled." };
-    const me = getState().organization.userId;
-    const allowed = status === "withdrawn" ? request.byId === me : roleOf(getState().organization.doc!.data, me) === "admin";
-    if (!allowed) return { ok: false, error: "Only an admin can decide on requests." };
-    if (status === "approved") {
-      const result = dispatch(change((d) => {
-        if (request.kind === "add") {
-          return addPerson(d, { ...request.person, managerId: request.managerId ?? null, teamIds: request.teamId && d.teams[request.teamId] ? [request.teamId] : [] });
-        }
-        if (!d.people[request.personId!]) throw new OrgError(`${request.personName} is no longer in the chart. Decline this request instead.`);
-        if (request.kind === "move") return movePeople(d, [request.personId!], request.managerId ?? null, request.teamId);
-        return removePerson(d, request.personId!, { mode: "reassign", toId: d.people[request.personId!].managerId });
-      }, `Approved: ${describeRequest(getState().organization.doc!.data, request)}`, { detail: [`Requested by ${request.byName}`] }));
-      if (!result.ok) return result;
-    }
-    const doc = getState().organization.doc!;
-    const decidedBy = doc.data.people[me!]?.name;
-    dispatch(replaced({ ...doc, rev: doc.rev + 1, requests: doc.requests.map((r) => (r.id === id ? { ...r, status, reply, decidedBy } : r)) }));
-    if (status !== "approved") dispatch(notify({ text: `Request ${status}`, tone: "info" }));
+async function attempt(dispatch: AppDispatch, work: () => Promise<void>): Promise<Result> {
+  try {
+    await work();
     return { ok: true };
-  };
+  } catch (e) {
+    return failed(dispatch, e);
+  }
 }
+
+const back = { past: null } as const;
+
+export const startPlan = (name: string, note: string): Thunk<Promise<Result>> => (dispatch, getState) => attempt(dispatch, async () => {
+  const plan = await backend.startPlan(current(getState().organization), name, note);
+  const { plans } = getState().organization;
+  dispatch(received({ ...back, plan, plans: [plan.summary, ...plans.filter((p) => p.id !== plan.summary.id)] }));
+});
+
+export const openPlan = (id: string, again = false): Thunk<Promise<Result>> => (dispatch) => attempt(dispatch, async () => {
+  try {
+    dispatch(received({ ...(!again && back), plan: await backend.openPlan(id) }));
+  } catch (e) {
+    if (again && !(e instanceof ApiError && (e.status === 0 || e.status === 401))) {
+      dispatch(received({ plan: null }));
+      dispatch(notify({ text: "This plan was published or deleted, so you are back in the live chart.", tone: "info" }));
+      return;
+    }
+    throw e;
+  }
+});
+
+export const leavePlan = (): Thunk<void> => (dispatch) => { dispatch(received({ plan: null })); };
+
+export const renamePlan = (id: string, name: string, note: string): Thunk<Promise<Result>> => (dispatch, getState) => attempt(dispatch, async () => {
+  if (!name.trim()) throw new OrgError("Give the plan a name.");
+  await backend.renamePlan(id, name, note);
+  const { plan, plans } = getState().organization;
+  const named = (p: PlanSummary) => (p.id === id ? { ...p, name: name.trim(), note: note.trim() } : p);
+  dispatch(received({ plans: plans.map(named), ...(plan && { plan: { ...plan, summary: named(plan.summary) } }) }));
+});
+
+export const refreshPlan = (id: string, choices: Record<string, Side>): Thunk<Promise<Result>> => (dispatch, getState) => attempt(dispatch, async () => {
+  const plan = await backend.refreshPlan(current(getState().organization), id, choices);
+  dispatch(received({ plan }));
+  dispatch(notify({ text: "The plan now includes the latest changes", tone: "success" }));
+});
+
+export const publishPlan = (id: string, choices: Record<string, Side>): Thunk<Promise<Result>> => (dispatch, getState) => attempt(dispatch, async () => {
+  const ran = await backend.publishPlan(current(getState().organization), id, choices);
+  dispatch(received({ plan: null, plans: getState().organization.plans.filter((p) => p.id !== id) }));
+  take(dispatch, getState, ran, null);
+});
+
+export const deletePlan = (id: string): Thunk<Promise<Result>> => (dispatch, getState) => attempt(dispatch, async () => {
+  await backend.deletePlan(id);
+  const { plan, plans } = getState().organization;
+  dispatch(received({ plans: plans.filter((p) => p.id !== id), ...(plan?.summary.id === id && { plan: null }) }));
+  dispatch(notify({ text: "Plan deleted", tone: "info" }));
+});
+
+/** Shows the chart as it was at a moment, or returns to today. */
+export const lookBack = (moment: string | null): Thunk<Promise<Result>> => (dispatch, getState) => attempt(dispatch, async () => {
+  if (!moment) { dispatch(received(back)); return; }
+  const data = await backend.at(current(getState().organization), moment);
+  if (!data) throw new OrgError("The history doesn't go back that far.");
+  dispatch(received({ past: { at: moment, data }, plan: null }));
+});
+
+/** Swap in a whole different organization. Only without a server, where the data is just this person's. */
+export const startOver = (data: OrgData, text: string): Thunk<Promise<Result>> => (dispatch, getState) => attempt(dispatch, async () => {
+  const live: OrgDocument = { rev: getState().organization.live!.rev + 1, data, requests: [], history: [] };
+  await backend.startOver!(live);
+  dispatch(received({ live, plan: null, past: null, plans: [], since: null, userId: data.adminIds[0] }));
+  dispatch(focusOn(null));
+  dispatch(selectPerson(null));
+  dispatch(setExpanded(expandTo(data, null, 1)));
+  dispatch(notify({ text, tone: "success" }));
+});
 
 export default organizationSlice.reducer;

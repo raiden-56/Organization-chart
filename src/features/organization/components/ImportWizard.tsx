@@ -4,12 +4,12 @@ import { useNavigate } from "react-router-dom";
 import { Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, MenuItem, Paper, Radio, RadioGroup, Step, StepLabel, Stepper, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, TextField, Typography } from "@mui/material";
 import { UploadFileOutlined } from "@mui/icons-material";
 import { useOrg } from "../hooks/useOrganization";
-import { change, focusOn, notify, setExpanded } from "../store/organizationSlice";
+import { focusOn, notify, run as edit, setExpanded } from "../store/organizationSlice";
 import { FIELDS, findHeader, guessMapping, isTeamsTab, parseText, planImport } from "../model/sheet";
 import type { Field, ImportMode, ImportPlan, Mapping, SheetTab } from "../model/sheet";
 import { download, exportCsv, exportExcel, exportTemplate, readFile } from "../model/files";
 import { expandTo } from "../model/layout";
-import { setAdmins } from "../model/ops";
+import { diff } from "../model/ops";
 import { PersonPicker } from "./PersonPicker";
 import { Tag } from "./bits";
 import { plural } from "../utils/text";
@@ -28,7 +28,7 @@ function load(name: string, tabs: SheetTab[], tab?: number): Loaded {
 }
 
 export function ImportWizard() {
-  const { data, dispatch } = useOrg();
+  const { data, doc, dispatch } = useOrg();
   const navigate = useNavigate();
   const input = useRef<HTMLInputElement>(null);
   const [step, setStep] = useState(0);
@@ -63,7 +63,7 @@ export function ImportWizard() {
         <Box sx={{ display: "grid", gap: 3, gridTemplateColumns: { md: "3fr 2fr" }, alignItems: "start" }}>
           <Box sx={{ display: "grid", gap: 2 }}>
             <Paper variant="outlined" onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={onDrop}
-              sx={{ p: 5, textAlign: "center", borderStyle: "dashed", borderColor: over ? "primary.main" : "#b4bfcb", bgcolor: over ? "#eef4fc" : undefined }}>
+              sx={{ p: 5, textAlign: "center", borderStyle: "dashed", borderColor: over ? "primary.main" : "chart.line", bgcolor: over ? "chart.tint" : undefined }}>
               {busy ? <CircularProgress size={32} aria-label="Reading file" /> : <UploadFileOutlined color="action" sx={{ fontSize: 40 }} />}
               <Typography sx={{ fontWeight: 700, mt: 1 }}>Drop an Excel or CSV file here</Typography>
               <Typography variant="body2" color="textSecondary" sx={{ mb: 2 }}>From this app, your HR system or your own spreadsheet</Typography>
@@ -95,11 +95,10 @@ export function ImportWizard() {
 
       {step === 1 && file && <MatchStep file={file} setFile={setFile} mode={mode} setMode={setMode} onBack={() => setStep(0)} onNext={() => setStep(2)} />}
       {step === 2 && file && (
-        <ReviewStep file={file} mode={mode} onBack={() => setStep(1)} onApply={(plan, adminId) => {
-          const parts = [plan.added.length && `${plan.added.length} added`, plan.changed.length && `${plan.changed.length} changed`, plan.removed.length && `${plan.removed.length} removed`].filter(Boolean);
-          const result = dispatch(change(() => (adminId ? setAdmins(plan.next, [adminId]) : plan.next), `Imported ${file.name}: ${parts.join(", ") || "teams updated"}`, {
-            detail: [...plan.added.slice(0, 40).map((p) => `Added ${p.name}`), ...plan.changed.slice(0, 40).map((c) => `${c.person.name}: ${c.fields.map((f) => f.label.toLowerCase()).join(", ")}`), ...plan.removed.slice(0, 40).map((p) => `Removed ${p.name}`)],
-          }));
+        <ReviewStep file={file} mode={mode} onBack={() => setStep(1)} onApply={async (plan, adminId) => {
+          const next = adminId ? { ...plan.next, adminIds: [adminId] } : plan.next;
+          // Read the other way round, "what to put back" is what the file changes.
+          const result = await dispatch(edit({ type: "import", rev: doc.rev, after: diff(next, data), file: file.name.slice(0, 200) }));
           if (!result.ok) { dispatch(notify({ text: result.error, tone: "error" })); return; }
           dispatch(focusOn(null));
           dispatch(setExpanded(expandTo(plan.next, null, 1)));
@@ -170,9 +169,10 @@ function MatchStep({ file, setFile, mode, setMode, onBack, onNext }: {
   );
 }
 
-function ReviewStep({ file, mode, onBack, onApply }: { file: Loaded; mode: ImportMode; onBack: () => void; onApply: (plan: ImportPlan, adminId: string | null) => void }) {
+function ReviewStep({ file, mode, onBack, onApply }: { file: Loaded; mode: ImportMode; onBack: () => void; onApply: (plan: ImportPlan, adminId: string | null) => Promise<void> }) {
   const { data } = useOrg();
   const [skip, setSkip] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [sure, setSure] = useState(false);
   const [adminId, setAdminId] = useState<string | null>(null);
   const plan = useMemo(() => planImport(data, file.tabs[file.tab].rows, file.header, file.mapping, file.tabs.find((t, i) => i !== file.tab && isTeamsTab(t))?.rows ?? null, { mode }), [data, file, mode]);
@@ -243,7 +243,7 @@ function ReviewStep({ file, mode, onBack, onApply }: { file: Loaded; mode: Impor
       </Box>
       <Box sx={{ display: "flex", gap: 1 }}>
         <Button onClick={onBack}>Back</Button>
-        <Button variant="contained" disabled={!ready} onClick={() => onApply(plan, plan.needsAdmin ? adminId : null)}>Save to chart</Button>
+        <Button variant="contained" disabled={!ready || busy} onClick={() => { setBusy(true); void onApply(plan, plan.needsAdmin ? adminId : null).finally(() => setBusy(false)); }}>Save to chart</Button>
       </Box>
     </Box>
   );

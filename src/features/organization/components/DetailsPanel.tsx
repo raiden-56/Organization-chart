@@ -2,14 +2,15 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { Box, Button, Divider, Drawer, IconButton, Link, ListItemIcon, Menu, MenuItem, Tab, Tabs, Typography, useMediaQuery, useTheme } from "@mui/material";
-import { AccountTreeOutlined, Close, DeleteOutlined, DriveFileMoveOutlined, EditOutlined, FilterCenterFocus, MoreVert, PersonAddOutlined } from "@mui/icons-material";
+import { AccountTreeOutlined, Close, LinkOutlined, DeleteOutlined, DriveFileMoveOutlined, EditOutlined, FilterCenterFocus, MoreVert, PersonAddOutlined } from "@mui/icons-material";
 import { useOrg } from "../hooks/useOrganization";
-import { focusOn, revealPerson, selectPerson, selectTeam } from "../store/organizationSlice";
-import { chainTo, colorOf, groupReports } from "../model/view";
+import { focusOn, notify, revealPerson, selectPerson, selectTeam } from "../store/organizationSlice";
+import { chainTo, colorOf, departmentInk, groupReports } from "../model/view";
 import { isBelow } from "../model/ops";
 import { useAppSelector } from "../hooks/useRedux";
 import { PersonAvatar, PersonRow, Tag } from "./bits";
 import { plural } from "../utils/text";
+import { day } from "../utils/time";
 import { useDialogs } from "./dialogContext";
 
 const LIST_LIMIT = 50;
@@ -54,7 +55,7 @@ function Frame({ header, tabs, scrollKey, children }: { header: ReactNode; tabs?
         <Box sx={{ p: 2, pb: tabs ? 1 : 2, display: "grid", gap: 1.5 }}>{header}</Box>
         {tabs}
       </Box>
-      <Box key={scrollKey} tabIndex={0} role="region" aria-label="Details content" sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 2, pb: 2, "&:focus-visible": { outline: "2px solid #1565c0", outlineOffset: -2 } }}>{children}</Box>
+      <Box key={scrollKey} tabIndex={0} role="region" aria-label="Details content" sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 2, pb: 2, "&:focus-visible": { outline: "2px solid var(--mui-palette-primary-main)", outlineOffset: -2 } }}>{children}</Box>
     </>
   );
 }
@@ -77,7 +78,7 @@ const clamp = { display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "ve
 type PersonTab = "about" | "people";
 
 function PersonDetails({ id, tab, setTab }: { id: string; tab: PersonTab; setTab: (t: PersonTab) => void }) {
-  const { data, index, me, role, dispatch } = useOrg();
+  const { data, index, me, role, view, dispatch } = useOrg();
   const ask = useDialogs();
   const navigate = useNavigate();
   const person = data.people[id];
@@ -97,6 +98,7 @@ function PersonDetails({ id, tab, setTab }: { id: string; tab: PersonTab; setTab
   const current = hasPeople ? tab : "about";
 
   const edits: Action[] = [
+    ...(!admin && view === "live" && me?.id === id ? [{ label: "Edit profile", icon: <EditOutlined fontSize="small" />, run: () => ask({ type: "profile" }) }] : []),
     ...(admin ? [{ label: "Edit", icon: <EditOutlined fontSize="small" />, run: () => ask({ type: "person", id }) }] : []),
     ...(admin || mine ? [{ label: admin ? "Move" : "Ask to move", icon: <DriveFileMoveOutlined fontSize="small" />, run: () => ask({ type: "move", ids: [id] }) }] : []),
     ...(admin || mine || self ? [{ label: admin ? "Add report" : "Ask to add report", icon: <PersonAddOutlined fontSize="small" />, run: () => ask({ type: "person", managerId: id }) }] : []),
@@ -105,6 +107,10 @@ function PersonDetails({ id, tab, setTab }: { id: string; tab: PersonTab; setTab
     ...edits,
     ...(total > 0 ? [{ label: "Show only their group", icon: <FilterCenterFocus fontSize="small" />, run: () => { dispatch(focusOn(id)); navigate("/organization"); } }] : []),
     { label: "Find in chart", icon: <AccountTreeOutlined fontSize="small" />, run: () => { dispatch(revealPerson(id)); navigate("/organization"); } },
+    ...(view === "live" ? [{ label: "Copy link", icon: <LinkOutlined fontSize="small" />, run: () => {
+      navigator.clipboard.writeText(`${location.origin}/organization?person=${encodeURIComponent(id)}`).then(
+        () => dispatch(notify({ text: "Link copied", tone: "success" })), () => dispatch(notify({ text: "Your browser didn't allow copying.", tone: "error" })));
+    } }] : []),
     ...(admin || mine ? [{ label: admin ? "Remove" : "Ask to remove", icon: <DeleteOutlined fontSize="small" />, danger: true, run: () => ask({ type: "remove", id }) }] : []),
   ];
 
@@ -115,7 +121,7 @@ function PersonDetails({ id, tab, setTab }: { id: string; tab: PersonTab; setTab
         <Box sx={{ minWidth: 0 }}>
           <Typography component="h2" title={person.name} sx={{ fontSize: 18, fontWeight: 700, lineHeight: 1.25, ...clamp }}>{person.name}</Typography>
           <Typography variant="body2" color="textSecondary" noWrap title={person.title}>{person.title || "No job title"}</Typography>
-          <Typography variant="body2" noWrap sx={{ color: colorOf(data, person.department), fontWeight: 600 }}>{person.department || "No department"}</Typography>
+          <Typography variant="body2" noWrap sx={{ color: departmentInk(colorOf(data, person.department)), fontWeight: 600 }}>{person.department || "No department"}</Typography>
         </Box>
       </Box>
       {(data.adminIds.includes(id) || groups.length > 1 || person.status !== "active") && (
@@ -140,10 +146,13 @@ function PersonDetails({ id, tab, setTab }: { id: string; tab: PersonTab; setTab
     <>
       <Box component="dl" sx={{ m: 0, pt: 2, pb: 1, display: "grid", gridTemplateColumns: "96px 1fr", rowGap: 0.75, fontSize: 14, "& dt": { color: "text.secondary" }, "& dd": { m: 0, overflowWrap: "anywhere" } }}>
         <dt>Email</dt><dd>{person.email ? <Link href={`mailto:${person.email}`}>{person.email}</Link> : "Not added"}</dd>
+        {person.phone && <><dt>Phone</dt><dd><Link href={`tel:${person.phone.replace(/[^+\d]/g, "")}`}>{person.phone}</Link></dd></>}
         <dt>Location</dt><dd>{person.location || "Not added"}</dd>
         <dt>Employee ID</dt><dd>{person.id}</dd>
+        {person.startDate && <><dt>Started</dt><dd>{day(person.startDate)}</dd></>}
         {reports > 0 && <><dt>Reports</dt><dd>{reports} direct, {total} in total</dd></>}
       </Box>
+      {person.about && <Typography variant="body2" sx={{ pb: 2, whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{person.about}</Typography>}
       <Divider />
 
       <Section title="Reports to">

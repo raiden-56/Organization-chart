@@ -1,6 +1,7 @@
 import { configureStore } from "@reduxjs/toolkit";
-import organizationReducer, { fetchOrganization, notify, rememberUser, replaced } from "./organizationSlice";
-import { organizationApi } from "../api/organizationApi";
+import { backend } from "../api";
+import { rememberUser } from "../api/browserBackend";
+import organizationReducer, { notify, openPlan, received, reload, setOnline, signedOut, start, takeDelta } from "./organizationSlice";
 
 export const store = configureStore({
   reducer: { organization: organizationReducer },
@@ -11,46 +12,33 @@ export const store = configureStore({
 export type RootState = ReturnType<typeof store.getState>;
 export type AppDispatch = typeof store.dispatch;
 
-/** Save after every change, and pick up changes made in another tab. */
-const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("org-chart");
-let savedRev = -1;
-let saving = false;
-
-async function save() {
-  if (saving) return;
-  saving = true;
-  try {
-    for (;;) {
-      const { doc, status } = store.getState().organization;
-      if (status !== "ready" || !doc || doc.rev === savedRev) break;
-      await organizationApi.save(doc);
-      savedRev = doc.rev;
-      channel?.postMessage(doc.rev);
-    }
-  } catch {
-    savedRev = store.getState().organization.doc?.rev ?? savedRev;
-    store.dispatch(notify({ text: "Your changes couldn't be saved in this browser. Export to Excel to keep them.", tone: "error" }));
-  } finally {
-    saving = false;
-  }
-}
-
+/** Follow changes made by other people or in another tab for as long as the organization is open. */
+let stop: (() => void) | null = null;
 store.subscribe(() => {
-  const { doc, status, userId } = store.getState().organization;
-  if (status !== "ready" || !doc) return;
-  if (savedRev === -1) savedRev = doc.rev;
-  rememberUser(userId);
-  if (doc.rev !== savedRev) void save();
+  const { status, userId } = store.getState().organization;
+  if (backend.kind === "browser" && status === "ready") rememberUser(userId);
+  if (status === "ready" && !stop) {
+    stop = backend.listen({
+      change: (delta) => store.dispatch(takeDelta(delta)),
+      replaced: ({ doc, plans }) => {
+        const s = store.getState().organization;
+        store.dispatch(received({ plans, ...(doc.rev !== s.live?.rev && { live: doc }) }));
+        if (s.plan) void store.dispatch(openPlan(s.plan.summary.id, true));
+        if (doc.rev !== s.live?.rev) store.dispatch(notify({ text: "Updated with changes from another tab", tone: "info" }));
+      },
+      plans: (plans, reloaded) => {
+        const { plan } = store.getState().organization;
+        store.dispatch(received({ plans }));
+        if (plan && (reloaded === plan.summary.id || !plans.some((p) => p.id === plan.summary.id))) void store.dispatch(openPlan(plan.summary.id, true));
+      },
+      reload: (rev) => { if (rev === undefined || rev !== store.getState().organization.live?.rev) void store.dispatch(reload()); },
+      signedOut: () => void store.dispatch(signedOut()),
+      online: (yes) => { if (store.getState().organization.online !== yes) store.dispatch(setOnline(yes)); },
+    });
+  } else if (status === "entry" && stop) {
+    stop();
+    stop = null;
+  }
 });
 
-channel?.addEventListener("message", async (event) => {
-  const current = store.getState().organization.doc;
-  if (!current || event.data <= current.rev) return;
-  const latest = await organizationApi.load();
-  if (!latest || latest.rev <= (store.getState().organization.doc?.rev ?? 0)) return;
-  savedRev = latest.rev;
-  store.dispatch(replaced(latest));
-  store.dispatch(notify({ text: "Updated with changes from another tab", tone: "info" }));
-});
-
-void store.dispatch(fetchOrganization());
+void store.dispatch(start());

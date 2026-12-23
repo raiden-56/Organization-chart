@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Background, BackgroundVariant, MiniMap, Panel, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow } from "@xyflow/react";
 import type { Edge, Node } from "@xyflow/react";
+import type { KeyboardEvent } from "react";
 import { Alert, Box, Breadcrumbs, Button, Divider, FormControlLabel, IconButton, Link, ListItemText, Menu, MenuItem, Paper, Switch, Tooltip, Typography } from "@mui/material";
 import { Add, CenterFocusStrong, FileDownloadOutlined, MyLocation, OpenWith, Remove, UnfoldMore } from "@mui/icons-material";
 import { useOrg } from "../hooks/useOrganization";
@@ -10,7 +11,8 @@ import { CARD_H, CARD_W, expandTo, layoutOrg, toSvg } from "../model/layout";
 import type { LayoutNode } from "../model/layout";
 import { chainTo, colorOf } from "../model/view";
 import { isBelow } from "../model/ops";
-import { download, svgToPng } from "../model/files";
+import { compareOrgs } from "../model/plan";
+import { download, printSvg, svgToPng } from "../model/files";
 import { ChartCard, OrgEdge } from "./ChartNodes";
 import type { CardData } from "./ChartNodes";
 import { useDialogs } from "./dialogContext";
@@ -26,7 +28,7 @@ function handles(n: LayoutNode) {
 }
 
 function Chart({ dialogOpen }: { dialogOpen: boolean }) {
-  const { data, index, me, role, dispatch } = useOrg();
+  const { data, index, me, role, plan, dispatch } = useOrg();
   const ask = useDialogs();
   const { expanded, focusId, byTeam, selectedId, selectedTeamId, reveal } = useAppSelector((s) => s.organization);
   const flow = useReactFlow();
@@ -51,15 +53,76 @@ function Chart({ dialogOpen }: { dialogOpen: boolean }) {
     dispatch(n.team ? selectTeam(n.team.id) : selectPerson(n.id));
   }, [dispatch]);
 
+  /** The card the keyboard is on. */
+  const [stop, setStop] = useState<string | null>(null);
+  const stopId = stop && placed.has(stop) ? stop : selectedId && placed.has(selectedId) ? selectedId : (layout[0]?.id ?? null);
+  const moveTo = useRef<string | null>(null);
+  const focusCard = useCallback((id: string) => {
+    const to = placed.get(id);
+    if (!to) return;
+    setStop(id);
+    const box = frame.current!.getBoundingClientRect();
+    const v = flow.getViewport();
+    const [x, y] = [to.x * v.zoom + v.x, to.y * v.zoom + v.y];
+    const hiddenNow = x < 20 || y < 60 || x + to.w * v.zoom > box.width - 20 || y + to.h * v.zoom > box.height - 90;
+    if (hiddenNow) void flow.setCenter(to.x + to.w / 2, to.y + to.h / 2, { zoom: v.zoom });
+    // Cards out of sight aren't in the page yet, so wait for this one to be drawn.
+    let tries = 0;
+    const land = () => {
+      const card = frame.current?.querySelector<HTMLElement>(`[data-card="${CSS.escape(id)}"]`);
+      if (card) card.focus({ preventScroll: true }); else if (tries++ < 30) requestAnimationFrame(land);
+    };
+    requestAnimationFrame(land);
+  }, [placed, flow]);
+  useEffect(() => {
+    // Down on a closed card opens it, then goes to the first person inside.
+    const id = moveTo.current;
+    if (!id) return;
+    moveTo.current = null;
+    const child = layout.find((n) => n.parentId === id);
+    if (child) focusCard(child.id);
+  }, [layout, focusCard]);
+  const onKey = useCallback((e: KeyboardEvent, n: LayoutNode) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(n); return; }
+    if ((e.key === "+" && n.canExpand && !n.expanded) || (e.key === "-" && n.expanded)) { onToggle(n.id); return; }
+    const beside = layout.filter((o) => o.parentId === n.parentId);
+    const i = beside.findIndex((o) => o.id === n.id);
+    const below = () => {
+      if (n.expanded) return layout.find((o) => o.parentId === n.id)?.id;
+      if (n.canExpand) { moveTo.current = n.id; onToggle(n.id); }
+      return undefined;
+    };
+    let to: string | null | undefined;
+    if (e.key === "ArrowUp") to = n.stacked && beside[i - 1]?.stacked && beside[i - 1].x === n.x ? beside[i - 1].id : n.parentId;
+    else if (e.key === "ArrowDown") to = n.stacked ? beside[i + 1]?.id : below();
+    else if (e.key === "ArrowLeft") to = n.stacked ? n.parentId : beside[i - 1]?.id;
+    else if (e.key === "ArrowRight") to = n.stacked ? undefined : beside[i + 1]?.id;
+    else if (e.key === "Home") to = layout[0].id;
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (to) focusCard(to);
+  }, [layout, focusCard, onOpen, onToggle]);
+
+  const marks = useMemo(() => {
+    const out = new Map<string, CardData["mark"]>();
+    if (!plan) return out;
+    const d = compareOrgs(plan.base, data);
+    d.changed.forEach((c) => out.set(c.person.id, "Changed"));
+    d.moved.forEach((m) => out.set(m.person.id, "Moved"));
+    d.joined.forEach((p) => out.set(p.id, "New"));
+    return out;
+  }, [plan, data]);
+
   const base = useMemo<Node[]>(() => layout.map((n) => ({
     id: n.id, type: "card", position: { x: n.x, y: n.y }, width: n.w, height: n.h, measured: { width: n.w, height: n.h }, handles: handles(n), focusable: false, style: { pointerEvents: "all" },
     draggable: arranging && Boolean(n.person), selectable: false,
     data: {
-      node: n, org: data, onToggle, onOpen,
+      node: n, org: data, onToggle, onOpen, onKey, tabStop: n.id === stopId, mark: marks.get(n.id),
       selected: n.team ? n.team.id === selectedTeamId : n.id === selectedId,
       isMe: n.id === me?.id, reports: index.reports.get(n.id)?.length ?? 0, total: index.headcount.get(n.id) ?? 0, teams: index.teamsOf.get(n.id)?.length ?? 0,
     } satisfies CardData,
-  })), [layout, data, index, onToggle, onOpen, selectedId, selectedTeamId, me?.id, arranging]);
+  })), [layout, data, index, onToggle, onOpen, selectedId, selectedTeamId, me?.id, arranging, onKey, stopId, marks]);
 
   // Also runs when a dialog closes, which puts a card that was dropped but not moved back in its place.
   useEffect(() => { if (!dialogOpen) setNodes(base); }, [base, dialogOpen, setNodes]);
@@ -134,11 +197,12 @@ function Chart({ dialogOpen }: { dialogOpen: boolean }) {
     setTimeout(() => fitRef.current(), 60);
   };
 
-  const saveImage = async (type: "png" | "svg") => {
+  const saveImage = async (type: "png" | "svg" | "print") => {
     setMenu(null);
     const title = focusId ? `${data.company}: ${data.people[focusId].name}'s group` : data.company;
     const { svg, width, height } = toSvg(layout, title, (d) => colorOf(data, d));
     try {
+      if (type === "print") { printSvg(svg, title, width > height); return; }
       download(type === "svg" ? new Blob([svg], { type: "image/svg+xml" }) : await svgToPng(svg, width, height), `org-chart.${type}`);
     } catch {
       dispatch(notify({ text: "This chart is too large for a PNG. Try SVG, or show fewer levels.", tone: "error" }));
@@ -163,14 +227,15 @@ function Chart({ dialogOpen }: { dialogOpen: boolean }) {
   const total = Object.keys(data.people).length;
 
   return (
-    <Box ref={frame} sx={{ width: "100%", height: "100%" }}>
+    <Box ref={frame} sx={{ width: "100%", height: "100%", position: "relative" }}>
+      <Button variant="contained" onClick={() => stopId && focusCard(stopId)} sx={{ position: "absolute", top: 12, left: 12, zIndex: 10, "&:not(:focus-visible)": { opacity: 0, pointerEvents: "none" } }}>Go through the chart with the arrow keys</Button>
       <ReactFlow
         nodes={nodes} edges={edges} onNodesChange={onNodesChange} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
         onNodeDragStop={onDrop} nodesConnectable={false} onlyRenderVisibleElements minZoom={0.05} maxZoom={1.75}
         panOnScroll={false} zoomOnDoubleClick={false} proOptions={{ hideAttribution: true }} aria-label="Organization chart"
       >
-        <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#d5dbe2" />
-        {layout.length > 40 && <MiniMap pannable zoomable position="top-right" nodeColor={(n) => { const d = (n.data as CardData).node; return d.team ? "#9db4cf" : colorOf(data, d.person!.department); }} style={{ width: 200, height: 90, border: "1px solid #c9d1da", borderRadius: 8 }} />}
+        <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--mui-palette-chart-dots)" />
+        {layout.length > 40 && <MiniMap pannable zoomable position="top-right" nodeColor={(n) => { const d = (n.data as CardData).node; return d.team ? "#8fa3bb" : colorOf(data, d.person!.department); }} style={{ width: 200, height: 90, border: "1px solid var(--mui-palette-chart-border)", background: "var(--mui-palette-background-paper)", borderRadius: 8 }} />}
 
         <Panel position="top-left" style={{ right: 0, pointerEvents: "none" }}>
           <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, "& > *": { pointerEvents: "auto" } }}>
@@ -217,11 +282,12 @@ function Chart({ dialogOpen }: { dialogOpen: boolean }) {
       <Menu anchorEl={menu?.at} open={menu?.kind === "image"} onClose={() => setMenu(null)}>
         <MenuItem onClick={() => void saveImage("png")}><ListItemText primary="PNG" secondary="For slides and documents" /></MenuItem>
         <MenuItem onClick={() => void saveImage("svg")}><ListItemText primary="SVG" secondary="Stays sharp when printed large" /></MenuItem>
+        <MenuItem onClick={() => void saveImage("print")}><ListItemText primary="Print or PDF" secondary="On one page, so fewer levels print larger" /></MenuItem>
       </Menu>
     </Box>
   );
 }
 
-export function OrganizationChart({ dialogOpen }: { dialogOpen: boolean }) {
+export default function OrganizationChart({ dialogOpen }: { dialogOpen: boolean }) {
   return <ReactFlowProvider><Chart dialogOpen={dialogOpen} /></ReactFlowProvider>;
 }

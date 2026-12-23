@@ -11,11 +11,29 @@ export function isReservedKey(key: string): boolean {
 
 export const isEmail = (value: string) => /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(value);
 
-export function newId(prefix: string, taken: Record<string, unknown>): string {
-  let n = Object.keys(taken).length + 1;
+/** `last` is the highest number used so far, including by those who have left. */
+export function newId(prefix: "E" | "T", taken: Record<string, unknown>, last = 0): string {
+  let n = Math.max(Object.keys(taken).length, last) + 1;
   while (`${prefix}${n}` in taken) n++;
   return `${prefix}${n}`;
 }
+
+export const idNumber = (prefix: "E" | "T", id: string) => Number(new RegExp(`^${prefix}(\\d{1,9})$`).exec(id)?.[1] ?? 0);
+
+/** Remembers the numbers of everyone and every team that came or went. `before` is what the change replaced. */
+export function rememberIds(next: OrgData, before: Patch): OrgData {
+  const highest = (prefix: "E" | "T", was: Record<string, unknown>, now: Record<string, unknown>) => {
+    let n = next.last?.[prefix] ?? 0;
+    for (const id in was) if (was[id] === null || !(id in now)) n = Math.max(n, idNumber(prefix, id));
+    return n;
+  };
+  const last = { E: highest("E", before.people, next.people), T: highest("T", before.teams, next.teams) };
+  return last.E === (next.last?.E ?? 0) && last.T === (next.last?.T ?? 0) ? next : { ...next, last };
+}
+
+type Named = Pick<Person, "name" | "email">;
+/** The same record can end up describing another person. A new name alone, or a new address alone, is still the same one. */
+export const someoneElse = (a: Named, b: Named) => a.name !== b.name && a.email.toLowerCase() !== b.email.toLowerCase();
 
 export function blankPerson(patch: Partial<Person> = {}): Person {
   return {
@@ -78,22 +96,41 @@ function checkManager(data: OrgData, id: string, managerId: string) {
   }
 }
 
+/** Leaves out teams and dotted-line managers that were deleted while someone had the form open. */
+const known = (data: OrgData, p: Person): Person => ({
+  ...p, teamIds: [...new Set(p.teamIds)].filter((t) => data.teams[t]), dottedIds: [...new Set(p.dottedIds)].filter((d) => data.people[d] || d === p.id),
+});
+
 export function addPerson(data: OrgData, input: Partial<Person>): OrgData {
-  const id = input.id?.trim() || newId("E", data.people);
+  const id = input.id?.trim() || newId("E", data.people, data.last?.E);
   if (id in data.people) throw new OrgError(`Employee ID ${id} is already used by ${data.people[id].name}.`);
   if (isReservedKey(id)) throw new OrgError(`"${id}" can't be used as an employee ID.`);
-  const next = blankPerson({ ...input, id, name: input.name?.trim() ?? "", email: input.email?.trim() ?? "" });
+  const next = known(data, blankPerson({ ...input, id, name: input.name?.trim() ?? "", email: input.email?.trim() ?? "" }));
   checkPerson(data, next);
   return withDepartment({ ...data, people: { ...data.people, [id]: next } }, next.department);
 }
 
 export function updatePerson(data: OrgData, id: string, patch: Partial<Person>): OrgData {
-  const next = { ...person(data, id), ...patch, id };
+  const next = known(data, { ...person(data, id), ...patch, id });
   next.name = next.name.trim();
   next.email = next.email.trim();
   next.dottedIds = next.dottedIds.filter((d) => d !== next.managerId);
   checkPerson(data, next);
-  return withDepartment({ ...data, people: { ...data.people, [id]: next } }, next.department);
+  const adminIds = next.status === "open" ? withoutAdmin(data, id) : data.adminIds;
+  return withDepartment({ ...data, adminIds, people: { ...data.people, [id]: next } }, next.department);
+}
+
+/** One step for any number of people, so moving a whole division stays quick. */
+export function setDepartment(data: OrgData, ids: string[], name: string): OrgData {
+  const people = { ...data.people };
+  for (const id of ids) people[id] = { ...person(data, id), department: name };
+  return withDepartment({ ...data, people }, name);
+}
+
+function withoutAdmin(data: OrgData, id: string): string[] {
+  if (!data.adminIds.includes(id)) return data.adminIds;
+  if (data.adminIds.length === 1) throw new OrgError(`${data.people[id].name} is the only admin. Make someone else an admin first.`);
+  return data.adminIds.filter((a) => a !== id);
 }
 
 /**
@@ -123,10 +160,7 @@ export type RemovePlan = { mode: "open" } | { mode: "reassign"; toId: string | n
 /** Remove someone, either keeping their seat as an open position or handing everything to someone else. */
 export function removePerson(data: OrgData, id: string, plan: RemovePlan): OrgData {
   const leaving = person(data, id);
-  const adminIds = data.adminIds.filter((a) => a !== id);
-  if (adminIds.length === 0) {
-    throw new OrgError(`${leaving.name} is the only admin. Make someone else an admin first.`);
-  }
+  const adminIds = withoutAdmin(data, id);
   if (plan.mode === "open") {
     const seat: Person = {
       ...leaving, name: `Open: ${leaving.title || "position"}`, email: "", image: undefined, status: "open",
@@ -156,7 +190,7 @@ export function removePerson(data: OrgData, id: string, plan: RemovePlan): OrgDa
 export function saveTeam(data: OrgData, input: Partial<Team> & { name: string }, memberIds?: string[]): OrgData {
   const name = input.name.trim();
   if (!name) throw new OrgError("Team name is required.");
-  const id = input.id || newId("T", data.teams);
+  const id = input.id || newId("T", data.teams, data.last?.T);
   const base: Team = data.teams[id] ?? { id, name, managerId: null, department: "", description: "" };
   const next: Team = { ...base, ...input, id, name };
   if (next.managerId) person(data, next.managerId);
@@ -248,6 +282,7 @@ export function diff(prev: OrgData, next: OrgData): Patch {
   if (prev.departments !== next.departments) patch.departments = prev.departments;
   if (prev.adminIds !== next.adminIds) patch.adminIds = prev.adminIds;
   if (prev.company !== next.company) patch.company = prev.company;
+  if (prev.last !== next.last) patch.last = prev.last;
   return patch;
 }
 
@@ -261,11 +296,53 @@ function restore<T>(current: Record<string, T>, before: Record<string, T | null>
 }
 
 export function applyPatch(data: OrgData, patch: Patch): OrgData {
+  // Going back in time doesn't free the numbers used since.
+  const last = data.last && patch.last ? { E: Math.max(data.last.E, patch.last.E), T: Math.max(data.last.T, patch.last.T) } : (data.last ?? patch.last);
   return {
+    ...(last && { last }),
     company: patch.company ?? data.company,
     departments: patch.departments ?? data.departments,
     adminIds: patch.adminIds ?? data.adminIds,
     people: restore(data.people, patch.people),
     teams: restore(data.teams, patch.teams),
   };
+}
+
+/** Checks a whole organization at once, for changes that arrive in bulk (imports, plans, restores). */
+export function validateOrg(data: OrgData) {
+  const people = Object.values(data.people);
+  if (!people.length) throw new OrgError("The chart needs at least one person.");
+  const emails = new Map<string, Person>();
+  for (const p of people) {
+    if (!p.name.trim()) throw new OrgError(`The person with ID ${p.id} has no name.`);
+    if (data.people[p.id] !== p) throw new OrgError(`Employee ID ${p.id} is used twice.`);
+    if (p.email) {
+      if (!isEmail(p.email)) throw new OrgError(`"${p.email}" is not a valid email address.`);
+      const clash = emails.get(p.email.toLowerCase());
+      if (clash) throw new OrgError(`${p.email} is used by both ${clash.name} and ${p.name}.`);
+      emails.set(p.email.toLowerCase(), p);
+    }
+    if (p.managerId && !data.people[p.managerId]) throw new OrgError(`${p.name}'s manager isn't in the chart.`);
+    if (p.dottedIds.some((id) => id === p.id || !data.people[id])) throw new OrgError(`${p.name} has a dotted-line manager who isn't in the chart.`);
+    if (p.teamIds.some((id) => !data.teams[id])) throw new OrgError(`${p.name} is in a team that doesn't exist.`);
+  }
+  const fine = new Set<string>();
+  for (const p of people) {
+    const path = new Set<string>();
+    let at: string | null = p.id;
+    while (at && !fine.has(at)) {
+      if (path.has(at)) {
+        throw new OrgError(`This would create a reporting loop: ${[...path].slice([...path].indexOf(at), 6).map((id) => data.people[id].name).join(" → ")} → ${data.people[at].name}.`);
+      }
+      path.add(at);
+      at = data.people[at].managerId;
+    }
+    path.forEach((id) => fine.add(id));
+  }
+  for (const t of Object.values(data.teams)) {
+    if (!t.name.trim()) throw new OrgError("Every team needs a name.");
+    if (data.teams[t.id] !== t) throw new OrgError(`Team ID ${t.id} is used twice.`);
+    if (t.managerId && !data.people[t.managerId]) throw new OrgError(`The manager of ${t.name} isn't in the chart.`);
+  }
+  setAdmins(data, data.adminIds);
 }

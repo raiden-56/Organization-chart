@@ -3,9 +3,8 @@ import { Alert, Autocomplete, Box, Button, Checkbox, Link, MenuItem, Paper, Tabl
 import { PersonAddOutlined } from "@mui/icons-material";
 import type { Person } from "../types/org";
 import { useOrg } from "../hooks/useOrganization";
-import { change, revealPerson, selectPerson, selectTeam } from "../store/organizationSlice";
+import { revealPerson, run, selectPerson, selectTeam } from "../store/organizationSlice";
 import { searchPeople } from "../model/view";
-import { updatePerson } from "../model/ops";
 import { useDialogs } from "./dialogContext";
 import { PersonAvatar, Tag } from "./bits";
 import { plural } from "../utils/text";
@@ -13,7 +12,7 @@ import { plural } from "../utils/text";
 type SortKey = "name" | "title" | "department" | "manager" | "reports";
 
 /** The searchable list of everyone. With `editable`, admins can also select and change several people at once. */
-export function PeopleTable({ editable, onlyIds, onClearOnly }: { editable?: boolean; onlyIds?: string[]; onClearOnly?: () => void }) {
+export function PeopleTable({ editable, onlyIds, onlyFrom = "the overview", onClearOnly }: { editable?: boolean; onlyIds?: string[]; onlyFrom?: string; onClearOnly?: () => void }) {
   const { data, index, dispatch } = useOrg();
   const ask = useDialogs();
   const [query, setQuery] = useState("");
@@ -63,7 +62,7 @@ export function PeopleTable({ editable, onlyIds, onClearOnly }: { editable?: boo
 
   return (
     <Box>
-      {onlyIds && <Alert severity="info" sx={{ mb: 2 }} onClose={onClearOnly}>Showing {plural(onlyIds.length, "person", "people")} from the overview. Close this to see everyone.</Alert>}
+      {onlyIds && <Alert severity="info" sx={{ mb: 2 }} onClose={onClearOnly}>Showing {plural(onlyIds.length, "person", "people")} from {onlyFrom}. Close this to see everyone.</Alert>}
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5, mb: 2, alignItems: "center" }}>
         <TextField size="small" label="Filter" placeholder="Name, title, team…" value={query} onChange={(e) => reset(() => setQuery(e.target.value))} sx={{ width: 240 }} />
         <TextField size="small" select label="Department" value={department} onChange={(e) => reset(() => setDepartment(e.target.value))} sx={{ width: 190 }}>
@@ -85,13 +84,12 @@ export function PeopleTable({ editable, onlyIds, onClearOnly }: { editable?: boo
       </Box>
 
       {editable && selected.length > 0 && (
-        <Paper variant="outlined" sx={{ p: 1.5, mb: 2, display: "flex", flexWrap: "wrap", gap: 1.5, alignItems: "center", bgcolor: "#eef4fc" }}>
+        <Paper variant="outlined" sx={{ p: 1.5, mb: 2, display: "flex", flexWrap: "wrap", gap: 1.5, alignItems: "center", bgcolor: "chart.tint" }}>
           <Typography variant="body2" sx={{ fontWeight: 700 }}>{selected.length} selected</Typography>
           <Button size="small" variant="outlined" onClick={() => ask({ type: "move", ids: selected })}>Change manager</Button>
           <Autocomplete size="small" freeSolo options={Object.keys(data.departments)} inputValue={bulkDept} onInputChange={(_, v) => setBulkDept(v)} sx={{ width: 200, bgcolor: "background.paper" }} renderInput={(p) => <TextField {...p} label="New department" />} />
           <Button size="small" variant="outlined" disabled={!bulkDept.trim()} onClick={() => {
-            const name = bulkDept.trim();
-            dispatch(change((d) => selected.reduce((acc, id) => updatePerson(acc, id, { department: name }), d), `Moved ${plural(selected.length, "person", "people")} to ${name}`));
+            void dispatch(run({ type: "setDepartment", ids: selected, department: bulkDept.trim() }, { tellErrors: true }));
             setBulkDept("");
           }}>Set department</Button>
           <Button size="small" onClick={() => setPicked(new Set())}>Clear selection</Button>

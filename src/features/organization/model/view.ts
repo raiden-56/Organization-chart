@@ -127,6 +127,9 @@ export function colorOf(data: OrgData, department: string): string {
   return (department && data.departments[department]) || DEFAULT_DEPARTMENT_COLOR;
 }
 
+/** Department colours are picked to read well on white, so on a dark background they are lightened. */
+export const departmentInk = (color: string) => `color-mix(in oklab, ${color} var(--mui-palette-chart-deptOwn), white)`;
+
 export function initials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
   if (!words.length) return "?";

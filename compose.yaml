@@ -1,0 +1,10 @@
+services:
+  org-chart:
+    build: .
+    restart: unless-stopped
+    # Only this computer can reach it. Put a proxy with HTTPS in front, as docs/DEPLOY.md explains.
+    ports: ["127.0.0.1:3000:3000"]
+    env_file: .env
+    volumes: ["org-data:/data"]
+volumes:
+  org-data:

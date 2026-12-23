@@ -8,8 +8,8 @@ export function PersonAvatar({ data, person, size = 36 }: { data: OrgData; perso
   const color = colorOf(data, person.department);
   return (
     <Avatar
-      src={person.image}
-      alt=""
+      src={person.image || undefined}
+      alt="" aria-hidden
       sx={{
         width: size, height: size, fontSize: size * 0.36, fontWeight: 600,
         bgcolor: open ? "transparent" : color, color: open ? "text.secondary" : "#fff",
@@ -43,21 +43,24 @@ export function PersonRow({ data, person, onClick, note, action }: {
   );
 }
 
+/** Heard by screen readers, not seen. */
+export const OnlyRead = ({ children }: { children: ReactNode }) => (
+  <Box component="span" sx={{ position: "absolute", width: "1px", height: "1px", overflow: "hidden", clipPath: "inset(50%)", whiteSpace: "nowrap" }}>{children}</Box>
+);
+
 export function Tag({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "blue" | "amber" | "green" | "red" }) {
-  const colors = {
-    neutral: ["#eceff3", "#3d4854"], blue: ["#e2edfa", "#0d47a1"], amber: ["#fdf0d9", "#7a4a00"],
-    green: ["#e0f2e4", "#1b5e20"], red: ["#fde7e7", "#a31515"],
-  }[tone];
+  const color = `chart.tag${{ neutral: "Neutral", blue: "Blue", amber: "Amber", green: "Green", red: "Red" }[tone]}`;
   return (
-    <Box component="span" sx={{ bgcolor: colors[0], color: colors[1], px: 0.75, py: 0.25, borderRadius: 0.75, fontSize: 12, fontWeight: 600, lineHeight: 1.4, whiteSpace: "nowrap" }}>
+    <Box component="span" sx={{ bgcolor: color, color: `${color}Text`, px: 0.75, py: 0.25, borderRadius: 0.75, fontSize: 12, fontWeight: 600, lineHeight: 1.4, whiteSpace: "nowrap" }}>
       {children}
     </Box>
   );
 }
 
-export function Page({ title, intro, actions, children }: { title: string; intro?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+/** `textOnly` pages have nothing to tab to, so the page itself must take focus to be scrolled from the keyboard. */
+export function Page({ title, intro, actions, textOnly, children }: { title: string; intro?: ReactNode; actions?: ReactNode; textOnly?: boolean; children: ReactNode }) {
   return (
-    <Box sx={{ height: "100%", overflow: "auto" }}>
+    <Box tabIndex={textOnly ? 0 : undefined} sx={{ height: "100%", overflow: "auto", position: "relative" }}>
       <Box sx={{ maxWidth: 1240, mx: "auto", px: { xs: 2, md: 4 }, py: 3 }}>
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2, alignItems: "flex-start", justifyContent: "space-between", mb: 3 }}>
           <Box sx={{ maxWidth: 720 }}>

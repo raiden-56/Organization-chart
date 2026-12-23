@@ -40,10 +40,23 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #c0c0c0;
+  background: #98a2ad;
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #a0a0a0;
+  background: #7f8a96;
+}
+
+/* On paper only the page itself matters, all of it. */
+@media print {
+  html, body, #root, #root > div, #root > div > div, main, main > div {
+    height: auto !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
+  header, aside, nav, .MuiSnackbar-root, .MuiTablePagination-root {
+    display: none !important;
+  }
 }

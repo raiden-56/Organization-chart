@@ -5,27 +5,36 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "dev:server": "vite --mode server",
+    "build": "tsc -b && vite build && vite build --ssr server/index.ts --outDir dist-server",
+    "start": "node --env-file-if-exists=.env dist-server/index.js",
+    "admin-link": "node --env-file-if-exists=.env dist-server/index.js admin-link",
     "lint": "oxlint",
     "test": "vitest run",
+    "test:browser": "playwright test",
     "preview": "vite preview"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
+    "@hono/node-server": "^2.1.13",
     "@mui/icons-material": "^9.2.0",
     "@mui/material": "^9.2.0",
     "@reduxjs/toolkit": "^2.12.0",
     "@xyflow/react": "^12.11.2",
-    "framer-motion": "^12.42.2",
+    "hono": "^5.0.5",
+    "openid-client": "^6.9.1",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "react-redux": "^9.3.0",
     "react-router-dom": "^7.18.1",
     "read-excel-file": "^9.3.32",
-    "write-excel-file": "^4.1.23"
+    "write-excel-file": "^4.1.23",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^24.13.2",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
@@ -34,5 +43,8 @@
     "typescript": "~6.0.2",
     "vite": "^8.1.1",
     "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

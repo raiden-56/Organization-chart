@@ -217,6 +217,10 @@ describe("import", () => {
 
   it("neutralises formulas in CSV", () => {
     expect(toCsv(["a"], [["=1+1"]])).toContain("'=1+1");
+    const tricky = ["x;=1+1", "a\n+2", "; @x", "-1", "plain; text", "it's"];
+    const csv = toCsv(["a"], tricky.map((v) => [v]));
+    expect(csv).not.toMatch(/(^|[;\n"]) *[=+@-]/m);
+    expect(parseText(csv).slice(1).map((r) => r[0])).toEqual(tricky);
   });
 });
 
